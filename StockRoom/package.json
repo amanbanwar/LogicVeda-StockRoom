@@ -1,0 +1,8 @@
+{
+  "name": "stockroom",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix frontend run dev -- --host 0.0.0.0",
+    "dev:backend": "npm --prefix backend run dev"
+  }
+}
