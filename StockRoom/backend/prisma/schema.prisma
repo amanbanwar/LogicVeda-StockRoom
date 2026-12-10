@@ -1,0 +1,245 @@
+ generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Multi-company isolation (Requirement R3 & Acceptance #1)
+model Company {
+  id        String   @id @default(uuid())
+  name      String
+  code      String   @unique
+  isActive  Boolean  @default(true) // Rule 10: Nothing is deleted, marked inactive
+  createdAt DateTime @default(now())
+
+  sites     Site[]
+  users     User[]
+  styles    Style[]
+  orders    PurchaseOrder[]
+  transfers Transfer[]
+  counts    StockCount[]
+}
+
+enum SiteType {
+  GODOWN
+  STORE
+  OUTLET
+}
+
+// Sites: Palda Godown, 5 Indore Stores, Dewas Naka Outlet (Requirement R1)
+model Site {
+  id        String   @id @default(uuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id])
+  code      String   // e.g., GDN, S1, S2, S3, S4, S5, OUT
+  name      String
+  type      SiteType
+  address   String?
+  isActive  Boolean  @default(true)
+
+  @@unique([companyId, code])
+  users         UserSite[]
+  movements     StockMovement[]
+  holds         CustomerHold[]
+  transfersFrom Transfer[]      @relation("FromSite")
+  transfersTo   Transfer[]      @relation("ToSite")
+  counts        StockCount[]
+}
+
+enum Role {
+  ADMIN
+  GODOWN_INCHARGE
+  MERCHANDISER
+  STORE_MANAGER
+  STORE_STAFF
+  VIEWER
+}
+
+model User {
+  id           String     @id @default(uuid())
+  companyId    String
+  company      Company    @relation(fields: [companyId], references: [id])
+  email        String     @unique
+  name         String
+  passwordHash String     // Passwords never stored in readable form (Section 10)
+  role         Role
+  isActive     Boolean    @default(true) // Requirement R4: Switch off same day
+  sites        UserSite[]
+  movements    StockMovement[]
+}
+
+model UserSite {
+  userId String
+  siteId String
+  user   User   @relation(fields: [userId], references: [id])
+  site   Site   @relation(fields: [siteId], references: [id])
+
+  @@id([userId, siteId])
+}
+
+// Style Master (Requirement R5)
+model Style {
+  id             String   @id @default(uuid())
+  companyId      String
+  company        Company  @relation(fields: [companyId], references: [id])
+  styleCode      String   // Normalized e.g. KRT-1042
+  name           String
+  category       String
+  fabric         String?
+  supplier       String?
+  season         String?
+  mrp            Float    // Rule 4: MRP is per style and colour
+  ageThreshold   Int      @default(90) // Rule 8: Default 90 days per category
+  isDiscontinued Boolean  @default(false) // Requirement R8
+  firstReceiptAt DateTime? // Rule 2: Age counted from first receipt anywhere in group
+
+  @@unique([companyId, styleCode])
+  variants SkuVariant[]
+  sets     SetDefinition[]
+}
+
+// Each Style + Colour + Size is one SKU (Requirement R6)
+model SkuVariant {
+  id        String @id @default(uuid())
+  styleId   String
+  style     Style  @relation(fields: [styleId], references: [id])
+  colour    String // Normalized e.g. Maroon
+  size      String // S, M, L, XL, XXL, Free
+  skuCode   String // e.g. KRT-1042-MAROON-M
+
+  @@unique([styleId, colour, size])
+  movements StockMovement[]
+  holds     CustomerHold[]
+}
+
+// Set Definition e.g. ratio {"S":1,"M":2,"L":2,"XL":2,"XXL":1} (Requirement R27)
+model SetDefinition {
+  id          String  @id @default(uuid())
+  styleId     String
+  style       Style   @relation(fields: [styleId], references: [id])
+  colour      String
+  ratioJson   Json    // Maps size -> pieces per set
+  isBroken    Boolean @default(false) // Requirement R29: Broken set cannot transfer as set
+}
+
+enum MovementType {
+  OPENING_LOAD
+  PO_RECEIPT
+  TRANSFER_DISPATCH
+  TRANSFER_RECEIVE
+  DAILY_SALE
+  COUNT_ADJUSTMENT
+  HOLD_RESERVE
+  HOLD_RELEASE
+  TAILOR_OUT
+  TAILOR_RETURN
+  SET_BREAK
+}
+
+// IMMUTABLE STOCK LEDGER (Requirements R9, R10, R11)
+// Stock on hand is NEVER stored as an editable integer; it is derived from SUM(quantity)
+model StockMovement {
+  id          String       @id @default(uuid())
+  companyId   String
+  siteId      String
+  site        Site         @relation(fields: [siteId], references: [id])
+  skuId       String
+  sku         SkuVariant   @relation(fields: [skuId], references: [id])
+  quantity    Int          // Positive for IN, Negative for OUT
+  type        MovementType
+  reason      String?      // Rule 9: damaged, stained, theft suspected, miscount, found, sample, other
+  referenceId String?      // PO ID, Transfer ID, Challan No, or Import Batch ID
+  actorId     String
+  actor       User         @relation(fields: [actorId], references: [id])
+  createdAt   DateTime     @default(now())
+
+  @@index([companyId, skuId, siteId])
+}
+
+// Customer Holds & Tailor Alterations (Requirements R31-R34, Rule 3)
+model CustomerHold {
+  id           String   @id @default(uuid())
+  siteId       String
+  site         Site     @relation(fields: [siteId], references: [id])
+  skuId        String
+  sku          SkuVariant @relation(fields: [skuId], references: [id])
+  customerName String
+  phone        String
+  isTailor     Boolean  @default(false)
+  expiresAt    DateTime // 3 days from creation; +2 days max extension by manager
+  extendedOnce Boolean  @default(false)
+  isReleased   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+}
+
+// Purchase Orders & Receiving (Requirements R14-R17)
+model PurchaseOrder {
+  id        String   @id @default(uuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id])
+  poNumber  String
+  supplier  String
+  siteId    String
+  lines     PurchaseOrderLine[]
+}
+
+model PurchaseOrderLine {
+  id          String        @id @default(uuid())
+  poId        String
+  po          PurchaseOrder @relation(fields: [poId], references: [id])
+  skuId       String
+  orderedQty  Int
+  receivedQty Int           @default(0) // Checked atomically to prevent over-receipt
+}
+
+// Two-Step Site Transfers (Requirements R18-R20)
+model Transfer {
+  id           String         @id @default(uuid())
+  companyId    String
+  company      Company        @relation(fields: [companyId], references: [id])
+  challanNo    String         @unique
+  fromSiteId   String
+  fromSite     Site           @relation("FromSite", fields: [fromSiteId], references: [id])
+  toSiteId     String
+  toSite       Site           @relation("ToSite", fields: [toSiteId], references: [id])
+  vehicleNo    String?
+  status       String         @default("DISPATCHED") // DISPATCHED -> RECEIVED / SHORTFALL_PENDING
+  shortfallNote String?
+  lines        TransferLine[]
+  createdAt    DateTime       @default(now())
+}
+
+model TransferLine {
+  id            String   @id @default(uuid())
+  transferId    String
+  transfer      Transfer @relation(fields: [transferId], references: [id])
+  skuId         String
+  dispatchedQty Int
+  receivedQty   Int?
+}
+
+// Cycle Counts & Manager Approvals (Requirements R23-R25, Rule 6)
+model StockCount {
+  id         String           @id @default(uuid())
+  companyId  String
+  company    Company          @relation(fields: [companyId], references: [id])
+  siteId     String
+  site       Site             @relation(fields: [siteId], references: [id])
+  rackName   String
+  status     String           @default("PENDING_APPROVAL") // PENDING_APPROVAL -> APPROVED
+  lines      StockCountLine[]
+  createdAt  DateTime         @default(now())
+}
+
+model StockCountLine {
+  id           String     @id @default(uuid())
+  countId      String
+  count        StockCount @relation(fields: [countId], references: [id])
+  skuId        String
+  countedQty   Int        // Person counting never sees systemQty (Requirement R24)
+  systemQty    Int        // Snapshotted at count submission
+  difference   Int
+  reason       String?
+}

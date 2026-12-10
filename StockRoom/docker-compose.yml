@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+  # PostgreSQL database for multi-tenant stock, ledger, and SKU records
+  postgres:
+    image: postgres:16-alpine
+    container_name: stockroom_postgres
+    environment:
+      POSTGRES_USER: stockroom
+      POSTGRES_PASSWORD: stockroom_secret
+      POSTGRES_DB: stockroom_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # Redis instance for BullMQ background Excel import jobs and Socket.io scaling
+  redis:
+    image: redis:7-alpine
+    container_name: stockroom_redis
+    ports:
+      - "6379:6379"
+
+volumes:
+  pgdata:
