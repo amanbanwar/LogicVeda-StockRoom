@@ -3,8 +3,14 @@ import http from 'http';
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import cors from 'cors';
+import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import apiRoutes from './routes/api';
 import './workers/importWorker'; // Start BullMQ background worker
+
+// Prisma 7 requires a driver adapter
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
+export const prisma = new PrismaClient({ adapter });
 
 const app = express();
 const server = http.createServer(app);
