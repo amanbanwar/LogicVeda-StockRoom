@@ -834,7 +834,7 @@ export default function App() {
       <StockModal
         stockData={selectedStock}
         onClose={() => setSelectedStock(null)}
-        onPlaceHold={(skuId, siteId, customerName, phone) => {
+        onPlaceHold={( customerName, phone) => {
           setHeldCount((c) => c + 1);
           alert(`3-Day Hold Reserved for ${customerName} (${phone})!`);
         }}
