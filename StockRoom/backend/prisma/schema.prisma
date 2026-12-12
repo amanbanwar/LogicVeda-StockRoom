@@ -1,9 +1,10 @@
- generator client {
+generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 // Multi-company isolation (Requirement R3 & Acceptance #1)
@@ -41,11 +42,25 @@ model Site {
 
   @@unique([companyId, code])
   users         UserSite[]
+  locations     Location[]      // ← ADDED
   movements     StockMovement[]
   holds         CustomerHold[]
   transfersFrom Transfer[]      @relation("FromSite")
   transfersTo   Transfer[]      @relation("ToSite")
   counts        StockCount[]
+}
+
+// Locations / racks inside a site (Task 1 acceptance test #1)
+model Location {                 // ← ADDED (whole model)
+  id        String  @id @default(uuid())
+  companyId String
+  siteId    String
+  site      Site    @relation(fields: [siteId], references: [id])
+  code      String  // e.g., RACK-A1
+  name      String
+  isActive  Boolean @default(true)
+
+  @@unique([siteId, code])
 }
 
 enum Role {
@@ -103,12 +118,14 @@ model Style {
 // Each Style + Colour + Size is one SKU (Requirement R6)
 model SkuVariant {
   id        String @id @default(uuid())
+  companyId String                        // ← ADDED (denormalized for tenant-scoped uniqueness)
   styleId   String
   style     Style  @relation(fields: [styleId], references: [id])
   colour    String // Normalized e.g. Maroon
   size      String // S, M, L, XL, XXL, Free
   skuCode   String // e.g. KRT-1042-MAROON-M
 
+  @@unique([companyId, skuCode])          // ← ADDED (item code unique within company)
   @@unique([styleId, colour, size])
   movements StockMovement[]
   holds     CustomerHold[]
