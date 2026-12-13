@@ -389,3 +389,25 @@ model ItemVariant {
   @@unique([itemId, colour, size])
   @@unique([itemId, variantCode])
 }
+
+// Immutable stock ledger: every stock change is a row with actor & timestamp (never edited)
+model Movement {
+  id           String      @id @default(uuid())
+  companyId    String
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  siteId       String
+  site         Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  itemId       String
+  item         Item        @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId    String?
+  variant      ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity     Int         // Positive for stock IN, negative for stock OUT
+  movementType String      // e.g. OPENING_LOAD, PO_RECEIPT, TRANSFER_DISPATCH, COUNT_ADJUSTMENT
+  reason       String?
+  actorId      String      // Staff user who performed the movement
+  actor        StaffUser   @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  createdAt    DateTime    @default(now()) // Timestamp when movement was recorded
+
+  @@index([companyId, siteId, itemId])
+  @@index([companyId, siteId, variantId])
+}

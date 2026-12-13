@@ -151,3 +151,31 @@ ALTER TABLE "Item" ADD CONSTRAINT "Item_companyId_fkey" FOREIGN KEY ("companyId"
 
 -- AddForeignKey
 ALTER TABLE "ItemVariant" ADD CONSTRAINT "ItemVariant_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "Item"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+
+-- CreateTable: Movement (immutable stock ledger)
+CREATE TABLE "Movement" (
+    "id" TEXT NOT NULL,
+    "companyId" TEXT NOT NULL,
+    "siteId" TEXT NOT NULL,
+    "itemId" TEXT NOT NULL,
+    "variantId" TEXT,
+    "quantity" INTEGER NOT NULL,
+    "movementType" TEXT NOT NULL,
+    "reason" TEXT,
+    "actorId" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "Movement_pkey" PRIMARY KEY ("id")
+);
+
+-- Indexes for fast stock-on-hand summation by company, site, item, and variant
+CREATE INDEX "Movement_companyId_siteId_itemId_idx" ON "Movement"("companyId", "siteId", "itemId");
+CREATE INDEX "Movement_companyId_siteId_variantId_idx" ON "Movement"("companyId", "siteId", "variantId");
+
+-- Foreign keys
+ALTER TABLE "Movement" ADD CONSTRAINT "Movement_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "Movement" ADD CONSTRAINT "Movement_siteId_fkey" FOREIGN KEY ("siteId") REFERENCES "Site"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Movement" ADD CONSTRAINT "Movement_itemId_fkey" FOREIGN KEY ("itemId") REFERENCES "Item"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Movement" ADD CONSTRAINT "Movement_variantId_fkey" FOREIGN KEY ("variantId") REFERENCES "ItemVariant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Movement" ADD CONSTRAINT "Movement_actorId_fkey" FOREIGN KEY ("actorId") REFERENCES "StaffUser"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
