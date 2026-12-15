@@ -1,12 +1,11 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { authenticate, AuthRequest, requireSiteAccess } from '../middleware/auth';
 import { importQueue } from '../workers/importWorker';
+import { prisma } from '../lib/prisma';
 
-const prisma = new PrismaClient();
 const router = Router();
 const upload = multer({ dest: '/tmp/uploads/' });
 const JWT_SECRET = process.env.JWT_SECRET || 'kashvi-stockroom-2026-secret';
@@ -535,4 +534,4 @@ router.post('/import/excel', authenticate, upload.single('file'), async (req: Au
   res.status(202).json({ jobId: job.id, message: 'Import started in background' });
 });
 
-export default router; 
+export default router;

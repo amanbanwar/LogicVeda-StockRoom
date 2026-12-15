@@ -1,9 +1,8 @@
 import { Worker, Queue } from 'bullmq';
-import { PrismaClient } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import IORedis from 'ioredis';
+import { prisma } from '../lib/prisma';
 
-const prisma = new PrismaClient();
 const connection = new IORedis(process.env.REDIS_URL || 'redis://localhost:6379', {
   maxRetriesPerRequest: null,
 });
@@ -110,6 +109,7 @@ export const importWorker = new Worker(
         where: { styleId_colour_size: { styleId: style.id, colour, size } },
         update: {},
         create: {
+          companyId,
           styleId: style.id,
           colour,
           size,
