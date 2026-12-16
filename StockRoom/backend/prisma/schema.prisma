@@ -1,4 +1,4 @@
- generator client {
+generator client {
   provider = "prisma-client-js"
 }
 
@@ -14,12 +14,17 @@ model Company {
   isActive  Boolean  @default(true) // Rule 10: Nothing is deleted, marked inactive
   createdAt DateTime @default(now())
 
-  sites     Site[]
-  users     User[]
-  styles    Style[]
-  orders    PurchaseOrder[]
-  transfers Transfer[]
-  counts    StockCount[]
+  sites         Site[]
+  users         User[]
+  styles        Style[]
+  orders        PurchaseOrder[]
+  transfers     Transfer[]
+  counts        StockCount[]
+  staffRoles    StaffRole[]
+  staffUsers    StaffUser[]
+  items         Item[]
+  movements     Movement[]
+  importBatches ImportBatch[]
 }
 
 enum SiteType {
@@ -33,19 +38,24 @@ model Site {
   id        String   @id @default(uuid())
   companyId String
   company   Company  @relation(fields: [companyId], references: [id])
-  code      String   // e.g., GDN, S1, S2, S3, S4, S5, OUT
+  code      String // e.g., GDN, S1, S2, S3, S4, S5, OUT
   name      String
   type      SiteType
   address   String?
   isActive  Boolean  @default(true)
 
-  @@unique([companyId, code])
+  createdAt     DateTime        @default(now())
+  locations     Location[]
   users         UserSite[]
   movements     StockMovement[]
+  itemMovements Movement[]
   holds         CustomerHold[]
+  staffLinks    StaffUserSite[]
   transfersFrom Transfer[]      @relation("FromSite")
   transfersTo   Transfer[]      @relation("ToSite")
   counts        StockCount[]
+
+  @@unique([companyId, code])
 }
 
 enum Role {
@@ -58,14 +68,14 @@ enum Role {
 }
 
 model User {
-  id           String     @id @default(uuid())
+  id           String          @id @default(uuid())
   companyId    String
-  company      Company    @relation(fields: [companyId], references: [id])
-  email        String     @unique
+  company      Company         @relation(fields: [companyId], references: [id])
+  email        String          @unique
   name         String
-  passwordHash String     // Passwords never stored in readable form (Section 10)
+  passwordHash String // Passwords never stored in readable form (Section 10)
   role         Role
-  isActive     Boolean    @default(true) // Requirement R4: Switch off same day
+  isActive     Boolean         @default(true) // Requirement R4: Switch off same day
   sites        UserSite[]
   movements    StockMovement[]
 }
@@ -79,49 +89,100 @@ model UserSite {
   @@id([userId, siteId])
 }
 
+model Location {
+  id        String   @id @default(uuid())
+  siteId    String
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  code      String
+  name      String
+  zone      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@unique([siteId, code])
+}
+
+model StaffRole {
+  id          String      @id @default(uuid())
+  companyId   String
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code        String
+  name        String
+  permissions Json?
+  createdAt   DateTime    @default(now())
+  users       StaffUser[]
+
+  @@unique([companyId, code])
+}
+
+model StaffUser {
+  id            String          @id @default(uuid())
+  companyId     String
+  company       Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  roleId        String
+  role          StaffRole       @relation(fields: [roleId], references: [id])
+  email         String          @unique
+  name          String
+  passwordHash  String
+  isActive      Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+  sites         StaffUserSite[]
+  movements     Movement[]
+  importBatches ImportBatch[]
+}
+
+model StaffUserSite {
+  staffUserId String
+  siteId      String
+  staffUser   StaffUser @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
+  site        Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@id([staffUserId, siteId])
+}
+
 // Style Master (Requirement R5)
 model Style {
-  id             String   @id @default(uuid())
+  id             String          @id @default(uuid())
   companyId      String
-  company        Company  @relation(fields: [companyId], references: [id])
-  styleCode      String   // Normalized e.g. KRT-1042
+  company        Company         @relation(fields: [companyId], references: [id])
+  styleCode      String // Normalized e.g. KRT-1042
   name           String
   category       String
   fabric         String?
   supplier       String?
   season         String?
-  mrp            Float    // Rule 4: MRP is per style and colour
-  ageThreshold   Int      @default(90) // Rule 8: Default 90 days per category
-  isDiscontinued Boolean  @default(false) // Requirement R8
+  mrp            Float // Rule 4: MRP is per style and colour
+  ageThreshold   Int             @default(90) // Rule 8: Default 90 days per category
+  isDiscontinued Boolean         @default(false) // Requirement R8
   firstReceiptAt DateTime? // Rule 2: Age counted from first receipt anywhere in group
+  variants       SkuVariant[]
+  sets           SetDefinition[]
 
   @@unique([companyId, styleCode])
-  variants SkuVariant[]
-  sets     SetDefinition[]
 }
 
 // Each Style + Colour + Size is one SKU (Requirement R6)
 model SkuVariant {
-  id        String @id @default(uuid())
+  id        String          @id @default(uuid())
   styleId   String
-  style     Style  @relation(fields: [styleId], references: [id])
+  style     Style           @relation(fields: [styleId], references: [id])
   colour    String // Normalized e.g. Maroon
   size      String // S, M, L, XL, XXL, Free
   skuCode   String // e.g. KRT-1042-MAROON-M
-
-  @@unique([styleId, colour, size])
   movements StockMovement[]
   holds     CustomerHold[]
+
+  @@unique([styleId, colour, size])
 }
 
 // Set Definition e.g. ratio {"S":1,"M":2,"L":2,"XL":2,"XXL":1} (Requirement R27)
 model SetDefinition {
-  id          String  @id @default(uuid())
-  styleId     String
-  style       Style   @relation(fields: [styleId], references: [id])
-  colour      String
-  ratioJson   Json    // Maps size -> pieces per set
-  isBroken    Boolean @default(false) // Requirement R29: Broken set cannot transfer as set
+  id        String  @id @default(uuid())
+  styleId   String
+  style     Style   @relation(fields: [styleId], references: [id])
+  colour    String
+  ratioJson Json // Maps size -> pieces per set
+  isBroken  Boolean @default(false) // Requirement R29: Broken set cannot transfer as set
 }
 
 enum MovementType {
@@ -147,10 +208,10 @@ model StockMovement {
   site        Site         @relation(fields: [siteId], references: [id])
   skuId       String
   sku         SkuVariant   @relation(fields: [skuId], references: [id])
-  quantity    Int          // Positive for IN, Negative for OUT
+  quantity    Int // Positive for IN, Negative for OUT
   type        MovementType
-  reason      String?      // Rule 9: damaged, stained, theft suspected, miscount, found, sample, other
-  referenceId String?      // PO ID, Transfer ID, Challan No, or Import Batch ID
+  reason      String? // Rule 9: damaged, stained, theft suspected, miscount, found, sample, other
+  referenceId String? // PO ID, Transfer ID, Challan No, or Import Batch ID
   actorId     String
   actor       User         @relation(fields: [actorId], references: [id])
   createdAt   DateTime     @default(now())
@@ -158,27 +219,138 @@ model StockMovement {
   @@index([companyId, skuId, siteId])
 }
 
+model Item {
+  id             String        @id @default(uuid())
+  companyId      String
+  company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  itemCode       String
+  name           String
+  category       String
+  fabric         String?
+  supplier       String?
+  season         String?
+  mrp            Float
+  isDiscontinued Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  variants       ItemVariant[]
+  movements      Movement[]
+
+  @@unique([companyId, itemCode])
+}
+
+model ItemVariant {
+  id          String     @id @default(uuid())
+  itemId      String
+  item        Item       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  colour      String
+  size        String
+  variantCode String
+  createdAt   DateTime   @default(now())
+  movements   Movement[]
+
+  @@unique([itemId, colour, size])
+  @@unique([itemId, variantCode])
+}
+
+model Movement {
+  id           String       @id @default(uuid())
+  companyId    String
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  siteId       String
+  site         Site         @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  itemId       String
+  item         Item         @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId    String?
+  variant      ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity     Int
+  movementType String
+  reason       String?
+  actorId      String
+  actor        StaffUser    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  importKey    String?      @unique
+  createdAt    DateTime     @default(now())
+
+  @@index([companyId, siteId, itemId])
+  @@index([companyId, siteId, variantId])
+}
+
+enum ImportBatchStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+enum ImportRowStatus {
+  LOADED_AS_IS
+  LOADED_WITH_CORRECTION
+  SKIPPED
+  FAILED
+}
+
+model ImportBatch {
+  id               String            @id @default(uuid())
+  companyId        String
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actorId          String
+  actor            StaffUser         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  originalFilename String
+  fileHash         String
+  status           ImportBatchStatus @default(QUEUED)
+  totalRows        Int               @default(0)
+  processedRows    Int               @default(0)
+  loadedRows       Int               @default(0)
+  skippedRows      Int               @default(0)
+  failedRows       Int               @default(0)
+  errorMessage     String?
+  rows             ImportRowLog[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([companyId, fileHash])
+  @@index([companyId, createdAt])
+}
+
+model ImportRowLog {
+  id           String          @id @default(uuid())
+  batchId      String
+  batch        ImportBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  rowNumber    Int
+  itemCode     String?
+  colour       String?
+  size         String?
+  status       ImportRowStatus
+  notes        String?
+  errorMessage String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([batchId, rowNumber])
+  @@index([batchId, status])
+}
+
 // Customer Holds & Tailor Alterations (Requirements R31-R34, Rule 3)
 model CustomerHold {
-  id           String   @id @default(uuid())
+  id           String     @id @default(uuid())
   siteId       String
-  site         Site     @relation(fields: [siteId], references: [id])
+  site         Site       @relation(fields: [siteId], references: [id])
   skuId        String
   sku          SkuVariant @relation(fields: [skuId], references: [id])
   customerName String
   phone        String
-  isTailor     Boolean  @default(false)
+  isTailor     Boolean    @default(false)
   expiresAt    DateTime // 3 days from creation; +2 days max extension by manager
-  extendedOnce Boolean  @default(false)
-  isReleased   Boolean  @default(false)
-  createdAt    DateTime @default(now())
+  extendedOnce Boolean    @default(false)
+  isReleased   Boolean    @default(false)
+  createdAt    DateTime   @default(now())
 }
 
 // Purchase Orders & Receiving (Requirements R14-R17)
 model PurchaseOrder {
-  id        String   @id @default(uuid())
+  id        String              @id @default(uuid())
   companyId String
-  company   Company  @relation(fields: [companyId], references: [id])
+  company   Company             @relation(fields: [companyId], references: [id])
   poNumber  String
   supplier  String
   siteId    String
@@ -196,19 +368,19 @@ model PurchaseOrderLine {
 
 // Two-Step Site Transfers (Requirements R18-R20)
 model Transfer {
-  id           String         @id @default(uuid())
-  companyId    String
-  company      Company        @relation(fields: [companyId], references: [id])
-  challanNo    String         @unique
-  fromSiteId   String
-  fromSite     Site           @relation("FromSite", fields: [fromSiteId], references: [id])
-  toSiteId     String
-  toSite       Site           @relation("ToSite", fields: [toSiteId], references: [id])
-  vehicleNo    String?
-  status       String         @default("DISPATCHED") // DISPATCHED -> RECEIVED / SHORTFALL_PENDING
+  id            String         @id @default(uuid())
+  companyId     String
+  company       Company        @relation(fields: [companyId], references: [id])
+  challanNo     String         @unique
+  fromSiteId    String
+  fromSite      Site           @relation("FromSite", fields: [fromSiteId], references: [id])
+  toSiteId      String
+  toSite        Site           @relation("ToSite", fields: [toSiteId], references: [id])
+  vehicleNo     String?
+  status        String         @default("DISPATCHED") // DISPATCHED -> RECEIVED / SHORTFALL_PENDING
   shortfallNote String?
-  lines        TransferLine[]
-  createdAt    DateTime       @default(now())
+  lines         TransferLine[]
+  createdAt     DateTime       @default(now())
 }
 
 model TransferLine {
@@ -222,192 +394,24 @@ model TransferLine {
 
 // Cycle Counts & Manager Approvals (Requirements R23-R25, Rule 6)
 model StockCount {
-  id         String           @id @default(uuid())
-  companyId  String
-  company    Company          @relation(fields: [companyId], references: [id])
-  siteId     String
-  site       Site             @relation(fields: [siteId], references: [id])
-  rackName   String
-  status     String           @default("PENDING_APPROVAL") // PENDING_APPROVAL -> APPROVED
-  lines      StockCountLine[]
-  createdAt  DateTime         @default(now())
+  id        String           @id @default(uuid())
+  companyId String
+  company   Company          @relation(fields: [companyId], references: [id])
+  siteId    String
+  site      Site             @relation(fields: [siteId], references: [id])
+  rackName  String
+  status    String           @default("PENDING_APPROVAL") // PENDING_APPROVAL -> APPROVED
+  lines     StockCountLine[]
+  createdAt DateTime         @default(now())
 }
 
 model StockCountLine {
-  id           String     @id @default(uuid())
-  countId      String
-  count        StockCount @relation(fields: [countId], references: [id])
-  skuId        String
-  countedQty   Int        // Person counting never sees systemQty (Requirement R24)
-  systemQty    Int        // Snapshotted at count submission
-  difference   Int
-  reason       String?
-}
-
-
-
-// Prisma client generator for TypeScript / Node.js 22
-generator client {
-  provider = "prisma-client-js"
-}
-
-// PostgreSQL connection configured via environment variable
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-}
-
-// 1. COMPANIES TABLE (Multi-tenant root table: Kashvi Apparel + future clients)
-model Company {
-  id        String   @id @default(uuid())
-  code      String   @unique // Unique company identifier e.g. "KASHVI", "OTHER_CO"
-  name      String
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-
-  sites      Site[]
-  staffRoles StaffRole[]
-  staffUsers StaffUser[]
-  items      Item[]
-}
-
-// Site types for retail operations (Godown, Store, Outlet)
-enum SiteType {
-  GODOWN
-  STORE
-  OUTLET
-}
-
-// 2. SITES TABLE (e.g. Palda Godown GDN, Stores S1-S5, Dewas Naka Outlet OUT)
-model Site {
-  id        String   @id @default(uuid())
-  companyId String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  code      String
-  name      String
-  type      SiteType
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-
-  locations  Location[]
-  staffLinks StaffUserSite[]
-
-  // Site codes are unique within a company
-  @@unique([companyId, code])
-}
-
-// 3. LOCATIONS TABLE (Racks, shelves, zones, or bins inside a Site)
-model Location {
-  id        String   @id @default(uuid())
-  siteId    String
-  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  code      String   // e.g. "RACK-A1", "DRAWER-1"
-  name      String   // e.g. "Kurta Wall Rack A1"
-  zone      String?  // Optional zone/aisle label
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-
-  // Location codes are unique within a given site
-  @@unique([siteId, code])
-}
-
-// 4. STAFF ROLES TABLE (e.g. ADMIN, GODOWN_INCHARGE, MERCHANDISER, STORE_MANAGER, STORE_STAFF, VIEWER)
-model StaffRole {
-  id          String   @id @default(uuid())
-  companyId   String
-  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  code        String   // e.g. "STORE_MANAGER", "STORE_STAFF"
-  name        String   // e.g. "Store Manager"
-  permissions Json?    // Optional permission flags per role
-  createdAt   DateTime @default(now())
-
-  users StaffUser[]
-
-  // Role codes are unique per company
-  @@unique([companyId, code])
-}
-
-// Staff members linked to a Company, a StaffRole, and one or more Sites
-model StaffUser {
-  id           String   @id @default(uuid())
-  companyId    String
-  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  roleId       String
-  role         StaffRole @relation(fields: [roleId], references: [id])
-  email        String   @unique
-  name         String
-  passwordHash String
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-
-  sites StaffUserSite[]
-}
-
-// Join table mapping a staff member to the sites they can operate at
-model StaffUserSite {
-  staffUserId String
-  siteId      String
-  staffUser   StaffUser @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
-  site        Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
-
-  @@id([staffUserId, siteId])
-}
-
-// 5. ITEMS TABLE (Style / Item master scoped per company)
-model Item {
-  id             String   @id @default(uuid())
-  companyId      String
-  company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  itemCode       String   // e.g. "KRT-1042"
-  name           String
-  category       String
-  fabric         String?
-  supplier       String?
-  season         String?
-  mrp            Float
-  isDiscontinued Boolean  @default(false)
-  createdAt      DateTime @default(now())
-
-  variants ItemVariant[]
-
-  // KEY RULE: Two items with the same itemCode in ONE company fail with unique constraint error;
-  // the SAME itemCode in TWO DIFFERENT companies succeeds.
-  @@unique([companyId, itemCode])
-}
-
-// 6. ITEM VARIANTS TABLE (Each Colour + Size SKU belonging to an Item)
-model ItemVariant {
-  id        String   @id @default(uuid())
-  itemId    String
-  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  colour    String   // e.g. "Maroon"
-  size      String   // e.g. "M", "L", "Free"
-  variantCode String // e.g. "KRT-1042-MAROON-M"
-  createdAt DateTime @default(now())
-
-  // Prevent duplicate colour+size or duplicate variantCode within the same item
-  @@unique([itemId, colour, size])
-  @@unique([itemId, variantCode])
-}
-
-// Immutable stock ledger: every stock change is a row with actor & timestamp (never edited)
-model Movement {
-  id           String      @id @default(uuid())
-  companyId    String
-  company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  siteId       String
-  site         Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  itemId       String
-  item         Item        @relation(fields: [itemId], references: [id], onDelete: Restrict)
-  variantId    String?
-  variant      ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
-  quantity     Int         // Positive for stock IN, negative for stock OUT
-  movementType String      // e.g. OPENING_LOAD, PO_RECEIPT, TRANSFER_DISPATCH, COUNT_ADJUSTMENT
-  reason       String?
-  actorId      String      // Staff user who performed the movement
-  actor        StaffUser   @relation(fields: [actorId], references: [id], onDelete: Restrict)
-  createdAt    DateTime    @default(now()) // Timestamp when movement was recorded
-
-  @@index([companyId, siteId, itemId])
-  @@index([companyId, siteId, variantId])
+  id         String     @id @default(uuid())
+  countId    String
+  count      StockCount @relation(fields: [countId], references: [id])
+  skuId      String
+  countedQty Int // Person counting never sees systemQty (Requirement R24)
+  systemQty  Int // Snapshotted at count submission
+  difference Int
+  reason     String?
 }

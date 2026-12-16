@@ -1,844 +1,792 @@
-// import { useCallback, useEffect, useMemo, useState } from 'react';
-// import type { FormEvent } from 'react';
-// import { io } from 'socket.io-client';
-// import { StockGrid } from './components/StockGrid';
-
-// const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
-// const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
-
-// interface Site {
-//   id: string;
-//   code: string;
-//   name: string;
-// }
-
-// interface AuthUser {
-//   id: string;
-//   name: string;
-//   role: string;
-//   company: string;
-//   sites: Site[];
-// }
-
-// interface Style {
-//   id: string;
-//   styleCode: string;
-//   name: string;
-//   category: string;
-//   fabric?: string;
-//   mrp: number;
-//   season?: string;
-//   variants: Variant[];
-// }
-
-// interface Variant {
-//   id: string;
-//   colour: string;
-//   size: string;
-// }
-
-// interface Balance {
-//   siteId: string;
-//   skuId: string;
-//   onHand: number;
-//   held: number;
-//   available: number;
-// }
-
-// interface StockResponse {
-//   style: Style;
-//   sites: Site[];
-//   variants: Variant[];
-//   balances: Balance[];
-// }
-
-// interface LoginResponse {
-//   token: string;
-//   user: AuthUser;
-// }
-
-// interface ProductsResponse {
-//   data: Style[];
-// }
-
-// function readSavedUser(): AuthUser | null {
-//   const savedUser = localStorage.getItem('sr_user');
-//   if (!savedUser) return null;
-
-//   try {
-//     return JSON.parse(savedUser) as AuthUser;
-//   } catch {
-//     localStorage.removeItem('sr_user');
-//     return null;
-//   }
-// }
-
-// async function request<T>(
-//   path: string,
-//   token?: string,
-//   options: RequestInit = {},
-// ): Promise<T> {
-//   const headers = new Headers(options.headers);
-//   if (token) headers.set('Authorization', `Bearer ${token}`);
-//   if (options.body && !headers.has('Content-Type')) {
-//     headers.set('Content-Type', 'application/json');
-//   }
-
-//   const response = await fetch(`${API_URL}${path}`, { ...options, headers });
-//   const payload = (await response.json()) as T & { error?: string };
-//   if (!response.ok) {
-//     throw new Error(payload.error || `Request failed (${response.status})`);
-//   }
-//   return payload;
-// }
-
-// function App() {
-//   const [token, setToken] = useState(() => localStorage.getItem('sr_token') || '');
-//   const [user, setUser] = useState<AuthUser | null>(readSavedUser);
-//   const [email, setEmail] = useState('');
-//   const [password, setPassword] = useState('');
-//   const [search, setSearch] = useState('');
-//   const [styles, setStyles] = useState<Style[]>([]);
-//   const [selectedStyle, setSelectedStyle] = useState<Style | null>(null);
-//   const [stock, setStock] = useState<StockResponse | null>(null);
-//   const [loadingStyles, setLoadingStyles] = useState(false);
-//   const [loadingStock, setLoadingStock] = useState(false);
-//   const [signingIn, setSigningIn] = useState(false);
-//   const [error, setError] = useState('');
-//   const [socketConnected, setSocketConnected] = useState(false);
-//   const [liveBadge, setLiveBadge] = useState(false);
-//   const [refreshVersion, setRefreshVersion] = useState(0);
-
-//   const clearSession = useCallback(() => {
-//     localStorage.removeItem('sr_token');
-//     localStorage.removeItem('sr_user');
-//     setToken('');
-//     setUser(null);
-//     setStyles([]);
-//     setSelectedStyle(null);
-//     setStock(null);
-//   }, []);
-
-//   const availableTotal = useMemo(
-//     () => stock?.balances.reduce((total, balance) => total + balance.available, 0) ?? 0,
-//     [stock],
-//   );
-
-//   useEffect(() => {
-//     if (!token) {
-//       setStyles([]);
-//       setLoadingStyles(false);
-//       return;
-//     }
-
-//     const controller = new AbortController();
-//     const timer = window.setTimeout(async () => {
-//       setLoadingStyles(true);
-//       setError('');
-//       try {
-//         const result = await request<ProductsResponse>(
-//           `/products?search=${encodeURIComponent(search.trim())}`,
-//           token,
-//           { signal: controller.signal },
-//         );
-//         setStyles(result.data);
-//       } catch (requestError) {
-//         if (requestError instanceof DOMException && requestError.name === 'AbortError') return;
-//         const message = requestError instanceof Error ? requestError.message : 'Could not load styles.';
-//         setError(message);
-//         if (message.includes('Authentication required') || message.includes('Invalid or expired token')) {
-//           clearSession();
-//         }
-//       } finally {
-//         if (!controller.signal.aborted) setLoadingStyles(false);
-//       }
-//     }, search.trim() ? 200 : 0);
-
-//     return () => {
-//       window.clearTimeout(timer);
-//       controller.abort();
-//     };
-//   }, [clearSession, refreshVersion, search, token]);
-
-//   useEffect(() => {
-//     if (!token || !selectedStyle) {
-//       setStock(null);
-//       setLoadingStock(false);
-//       return;
-//     }
-
-//     const controller = new AbortController();
-//     const loadStock = async () => {
-//       setLoadingStock(true);
-//       setError('');
-//       try {
-//         const result = await request<StockResponse>(
-//           `/stock?productId=${encodeURIComponent(selectedStyle.id)}`,
-//           token,
-//           { signal: controller.signal },
-//         );
-//         setStock(result);
-//       } catch (requestError) {
-//         if (requestError instanceof DOMException && requestError.name === 'AbortError') return;
-//         setError(requestError instanceof Error ? requestError.message : 'Could not load stock.');
-//       } finally {
-//         if (!controller.signal.aborted) setLoadingStock(false);
-//       }
-//     };
-
-//     void loadStock();
-//     return () => controller.abort();
-//   }, [refreshVersion, selectedStyle, token]);
-
-//   useEffect(() => {
-//     if (!token) {
-//       setSocketConnected(false);
-//       return;
-//     }
-
-//     const socket = io(SOCKET_URL, { auth: { token } });
-//     socket.on('connect', () => setSocketConnected(true));
-//     socket.on('disconnect', () => setSocketConnected(false));
-//     socket.on('connect_error', () => setSocketConnected(false));
-//     socket.on('stock:updated', () => {
-//       setLiveBadge(true);
-//       setRefreshVersion((version) => version + 1);
-//     });
-
-//     return () => {
-//       socket.disconnect();
-//     };
-//   }, [token]);
-
-//   useEffect(() => {
-//     if (!liveBadge) return;
-//     const timer = window.setTimeout(() => setLiveBadge(false), 2500);
-//     return () => window.clearTimeout(timer);
-//   }, [liveBadge]);
-
-//   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
-//     event.preventDefault();
-//     setSigningIn(true);
-//     setError('');
-//     try {
-//       const result = await request<LoginResponse>('/auth/login', undefined, {
-//         method: 'POST',
-//         body: JSON.stringify({ email: email.trim(), password }),
-//       });
-//       localStorage.setItem('sr_token', result.token);
-//       localStorage.setItem('sr_user', JSON.stringify(result.user));
-//       setToken(result.token);
-//       setUser(result.user);
-//       setPassword('');
-//     } catch (requestError) {
-//       setError(requestError instanceof Error ? requestError.message : 'Could not sign in.');
-//     } finally {
-//       setSigningIn(false);
-//     }
-//   };
-
-//   const handleLogout = () => {
-//     setError('');
-//     setSearch('');
-//     clearSession();
-//   };
-
-//   if (!token) {
-//     return (
-//       <main className="auth-page">
-//         <div className="auth-topline">
-//           <a className="dashboard-brand" href="/" aria-label="StockRoom home">
-//             <span className="dashboard-brand-mark">S</span>
-//             <span>StockRoom<span className="brand-sub">BY KASHVI</span></span>
-//           </a>
-//           <span className="auth-topline-note">INVENTORY, IN GOOD ORDER</span>
-//         </div>
-//         <section className="auth-layout">
-//           <div className="auth-story">
-//             <span className="dashboard-eyebrow"><span className="live-dot" /> YOUR STORES, CONNECTED</span>
-//             <h1>Know what’s<br />in store.</h1>
-//             <p>One clear view of every style, every size, across your stores and godown.</p>
-//             <div className="auth-story-foot">
-//               <span>01</span><span className="auth-story-rule" /><span>THE KASHVI STOCKROOM</span>
-//             </div>
-//           </div>
-//           <form className="login-card" onSubmit={handleLogin}>
-//             <span className="dashboard-eyebrow">WELCOME BACK</span>
-//             <h2>Sign in to your<br />stockroom.</h2>
-//             <p className="login-intro">Use your team account to continue.</p>
-//             {error && <div className="form-error" role="alert">{error}</div>}
-//             <label className="form-field">
-//               <span>Work email</span>
-//               <input
-//                 autoComplete="username"
-//                 onChange={(event) => setEmail(event.target.value)}
-//                 placeholder="you@company.com"
-//                 required
-//                 type="email"
-//                 value={email}
-//               />
-//             </label>
-//             <label className="form-field">
-//               <span>Password</span>
-//               <input
-//                 autoComplete="current-password"
-//                 onChange={(event) => setPassword(event.target.value)}
-//                 placeholder="Enter your password"
-//                 required
-//                 type="password"
-//                 value={password}
-//               />
-//             </label>
-//             <button className="login-submit" disabled={signingIn} type="submit">
-//               {signingIn ? 'Signing in…' : 'Sign in'}
-//               <span aria-hidden="true">↗</span>
-//             </button>
-//             <p className="login-footnote">Access is managed by your StockRoom administrator.</p>
-//           </form>
-//         </section>
-//         <footer className="auth-footer">
-//           <span>StockRoom · Kashvi Apparel</span>
-//           <span>Good stock. Good days.</span>
-//         </footer>
-//       </main>
-//     );
-//   }
-
-//   return (
-//     <div className="dashboard-app">
-//       <header className="dashboard-header">
-//         <a className="dashboard-brand" href="#dashboard" aria-label="StockRoom dashboard">
-//           <span className="dashboard-brand-mark">S</span>
-//           <span>StockRoom<span className="brand-sub">BY KASHVI</span></span>
-//         </a>
-//         <div className="dashboard-header-meta">
-//           <span className={`connection-status ${socketConnected ? 'is-connected' : ''}`}>
-//             <span className="live-dot" />
-//             {socketConnected ? 'LIVE UPDATES ON' : 'CONNECTING'}
-//           </span>
-//           <span className="header-divider" />
-//           <div className="signed-in-user">
-//             <span className="user-avatar">{user?.name.slice(0, 1).toUpperCase() || 'S'}</span>
-//             <span className="user-name">{user?.name || 'StockRoom user'}</span>
-//           </div>
-//           <button className="logout-button" onClick={handleLogout} type="button">Sign out</button>
-//         </div>
-//       </header>
-
-//       <main className="dashboard-main" id="dashboard">
-//         <section className="dashboard-welcome">
-//           <div>
-//             <span className="dashboard-eyebrow">STOCKROOM OVERVIEW <span className="welcome-date">· {user?.company}</span></span>
-//             <h1>Your stock,<br className="mobile-break" /> in good order.</h1>
-//             <p>Search your styles and see what’s available at every site.</p>
-//           </div>
-//           <div className="welcome-stats">
-//             <div className="welcome-stat">
-//               <span className="stat-label">MATCHING STYLES</span>
-//               <strong>{styles.length.toString().padStart(2, '0')}</strong>
-//             </div>
-//             <div className="welcome-stat">
-//               <span className="stat-label">AVAILABLE PIECES</span>
-//               <strong>{selectedStyle ? availableTotal.toLocaleString('en-IN') : '—'}</strong>
-//             </div>
-//           </div>
-//           <span className="welcome-stamp" aria-hidden="true">K</span>
-//         </section>
-
-//         <section className="workspace-section">
-//           <div className="workspace-heading">
-//             <div>
-//               <span className="dashboard-eyebrow">STYLE FINDER</span>
-//               <h2>Find a style</h2>
-//             </div>
-//             <span className="workspace-hint">Search by style code, name, or category</span>
-//           </div>
-//           <label className="style-search">
-//             <svg viewBox="0 0 24 24" aria-hidden="true">
-//               <circle cx="10.8" cy="10.8" r="6.8" />
-//               <path d="m16 16 4.2 4.2" />
-//             </svg>
-//             <input
-//               aria-label="Search styles"
-//               onChange={(event) => setSearch(event.target.value)}
-//               placeholder="Try a style name, code, or category…"
-//               type="search"
-//               value={search}
-//             />
-//             {search && (
-//               <button onClick={() => setSearch('')} type="button" aria-label="Clear search">×</button>
-//             )}
-//           </label>
-//           {error && <div className="dashboard-error" role="alert">{error}</div>}
-//           <div className="style-results-heading">
-//             <span>{search ? 'SEARCH RESULTS' : 'RECENT STYLES'}</span>
-//             <span>{loadingStyles ? 'SEARCHING…' : `${styles.length} ${styles.length === 1 ? 'STYLE' : 'STYLES'}`}</span>
-//           </div>
-//           {loadingStyles && styles.length === 0 ? (
-//             <div className="results-placeholder">Finding your styles…</div>
-//           ) : styles.length > 0 ? (
-//             <div className="style-list">
-//               {styles.map((style) => {
-//                 const isSelected = selectedStyle?.id === style.id;
-//                 return (
-//                   <button
-//                     className={`style-row ${isSelected ? 'is-selected' : ''}`}
-//                     key={style.id}
-//                     onClick={() => {
-//                       setSelectedStyle(style);
-//                       setStock(null);
-//                     }}
-//                     type="button"
-//                   >
-//                     <span className="style-code">{style.styleCode}</span>
-//                     <span className="style-main">
-//                       <strong>{style.name}</strong>
-//                       <span>{style.category}{style.fabric ? ` · ${style.fabric}` : ''}</span>
-//                     </span>
-//                     <span className="style-variants">{style.variants.length} SKUs</span>
-//                     <span className="style-mrp">₹{style.mrp.toLocaleString('en-IN')}</span>
-//                     <span className="style-arrow" aria-hidden="true">↗</span>
-//                   </button>
-//                 );
-//               })}
-//             </div>
-//           ) : (
-//             <div className="results-placeholder">
-//               {search ? 'No styles match that search. Try another name or code.' : 'No styles found for this account yet.'}
-//             </div>
-//           )}
-//         </section>
-
-//         <section className="stock-section" aria-live="polite">
-//           <div className="workspace-heading stock-heading">
-//             <div>
-//               <span className="dashboard-eyebrow">LIVE SITE BREAKDOWN</span>
-//               <h2>{selectedStyle ? 'Available stock' : 'Your stock grid'}</h2>
-//             </div>
-//             {liveBadge && (
-//               <span className="updated-badge"><span className="live-dot" /> STOCK JUST UPDATED</span>
-//             )}
-//           </div>
-//           {loadingStock ? (
-//             <div className="stock-placeholder">Loading site balances…</div>
-//           ) : stock ? (
-//             <StockGrid
-//               styleData={stock.style}
-//               sites={stock.sites}
-//               variants={stock.variants}
-//               balances={stock.balances}
-//               onHoldClick={() => {
-//                 window.alert('Customer holds are not available in the backend API yet.');
-//               }}
-//             />
-//           ) : (
-//             <div className="stock-empty">
-//               <span className="stock-empty-mark">⌕</span>
-//               <h3>{selectedStyle ? 'Stock details are unavailable' : 'Choose a style to see its stock'}</h3>
-//               <p>{selectedStyle ? 'Check your connection and try selecting the style again.' : 'Select any style above to see size-by-size availability across your sites.'}</p>
-//             </div>
-//           )}
-//         </section>
-//       </main>
-//       <footer className="dashboard-footer">
-//         <span>STOCKROOM <span className="footer-dot">·</span> KASHVI APPAREL</span>
-//         <span>{user?.role.replaceAll('_', ' ') || 'TEAM MEMBER'} <span className="footer-dot">·</span> SECURE WORKSPACE</span>
-//       </footer>
-//     </div>
-//   );
-// }
-
-// export default App;
-
-import React, { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Heart,
+  Menu,
+  PackageCheck,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Truck,
+  UserRound,
+  X,
+} from 'lucide-react';
 import { io } from 'socket.io-client';
-import { Navbar } from './components/Navbar';
-import { HeroBanner } from './components/HeroBanner';
-import { ProductCard } from './components/ProductCard';
-import { StockModal } from './components/StockModal';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
+const API_ORIGIN = `${window.location.protocol}//${window.location.hostname}:4000`;
+const API_URL = import.meta.env.VITE_API_URL || `${API_ORIGIN}/api/v1`;
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || API_ORIGIN;
 
-// Fallback sample styles so you can preview the vibrant UI immediately even before uploading Excel
-const DEMO_PRODUCTS = [
+interface Variant {
+  id: string;
+  colour: string;
+  size: string;
+}
+
+interface Product {
+  id: string;
+  styleCode: string;
+  name: string;
+  category: string;
+  mrp: number;
+  season?: string;
+  imageUrl: string;
+  variants: Variant[];
+  label: string;
+  rating: string;
+  reviews: number;
+  collection: 'Best Sellers' | 'New Arrivals' | 'Top Rated';
+}
+
+interface Site {
+  id: string;
+  code: string;
+  name: string;
+}
+
+interface StockData {
+  style: Product;
+  sites: Site[];
+  variants: Variant[];
+  balances: Array<{
+    siteId: string;
+    skuId: string;
+    onHand?: number;
+    held: number;
+    available: number;
+  }>;
+}
+
+interface User {
+  id: string;
+  name: string;
+  role: string;
+  company: string;
+}
+
+interface LoginResponse {
+  token: string;
+  user: User;
+}
+
+const demoProducts: Product[] = [
   {
     id: 'demo-1',
     styleCode: 'KRT-1042',
-    name: 'Cotton Straight Festive Kurta',
-    category: 'Kurtas',
-    mrp: 1299,
-    season: 'FEST26',
-    imageUrl: 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=600&q=80',
+    name: 'Meera Floral Anarkali',
+    category: 'Kurtas & Sets',
+    mrp: 2499,
+    season: 'FESTIVE EDIT',
+    imageUrl:
+      'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=720&q=85',
     variants: [
-      { id: 'v1', colour: 'Maroon', size: 'S' },
-      { id: 'v2', colour: 'Maroon', size: 'M' },
-      { id: 'v3', colour: 'Maroon', size: 'L' },
-      { id: 'v4', colour: 'Wine', size: 'M' },
+      { id: 'v1', colour: 'Lavender', size: 'S' },
+      { id: 'v2', colour: 'Lavender', size: 'M' },
+      { id: 'v3', colour: 'Rose', size: 'L' },
     ],
+    label: 'BESTSELLER',
+    rating: '4.9',
+    reviews: 128,
+    collection: 'Best Sellers',
   },
   {
     id: 'demo-2',
-    styleCode: 'PLZ-2210',
-    name: 'Rayon Flared Palazzo',
-    category: 'Bottoms',
-    mrp: 799,
-    season: 'AW26',
-    imageUrl: 'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=600&q=80',
+    styleCode: 'SET-2218',
+    name: 'Saanvi Sunshine Co-ord',
+    category: 'Kurtas & Sets',
+    mrp: 1899,
+    season: 'JUST LANDED',
+    imageUrl:
+      'https://images.unsplash.com/photo-1595777457583-95e059d581b8?auto=format&fit=crop&w=720&q=85',
     variants: [
-      { id: 'v5', colour: 'Off White', size: 'Free' },
-      { id: 'v6', colour: 'Pink', size: 'Free' },
+      { id: 'v4', colour: 'Marigold', size: 'S' },
+      { id: 'v5', colour: 'Marigold', size: 'M' },
+      { id: 'v6', colour: 'Marigold', size: 'L' },
     ],
+    label: 'NEW',
+    rating: '4.8',
+    reviews: 96,
+    collection: 'New Arrivals',
   },
   {
     id: 'demo-3',
-    styleCode: 'DUP-0457',
-    name: 'Chanderi Silk Woven Dupatta',
-    category: 'Dupattas',
-    mrp: 899,
-    season: 'FEST26',
-    imageUrl: 'https://images.unsplash.com/photo-1617627143750-d86bc21e42bb?auto=format&fit=crop&w=600&q=80',
+    styleCode: 'TOP-0742',
+    name: 'Gul Stripe Everyday Shirt',
+    category: 'Tops',
+    mrp: 1499,
+    season: 'FESTIVE EDIT',
+    imageUrl:
+      'https://images.unsplash.com/photo-1566206091558-7f218b696731?auto=format&fit=crop&w=720&q=85',
     variants: [
-      { id: 'v7', colour: 'Wine', size: 'Free' },
-      { id: 'v8', colour: 'Yellow', size: 'Free' },
+      { id: 'v7', colour: 'Multicolour', size: 'S' },
+      { id: 'v8', colour: 'Multicolour', size: 'M' },
+      { id: 'v9', colour: 'Multicolour', size: 'L' },
     ],
+    label: 'JUST IN',
+    rating: '4.9',
+    reviews: 150,
+    collection: 'Top Rated',
   },
   {
     id: 'demo-4',
-    styleCode: 'SET-3091',
-    name: 'Anarkali Ethnic 3-Piece Suit Set',
-    category: 'Suit Sets',
-    mrp: 2499,
-    season: 'FEST26',
-    imageUrl: 'https://images.unsplash.com/photo-1583391733956-6c78276477e2?auto=format&fit=crop&w=600&q=80',
+    styleCode: 'JKT-0893',
+    name: 'Indigo Weekend Jacket',
+    category: 'Outerwear',
+    mrp: 2799,
+    season: 'NEW SEASON',
+    imageUrl:
+      'https://images.unsplash.com/photo-1548126032-079a0fb0099d?auto=format&fit=crop&w=720&q=85',
     variants: [
-      { id: 'v9', colour: 'Pink', size: 'M' },
-      { id: 'v10', colour: 'Blue', size: 'L' },
+      { id: 'v10', colour: 'Indigo', size: 'S' },
+      { id: 'v11', colour: 'Indigo', size: 'M' },
+      { id: 'v12', colour: 'Indigo', size: 'L' },
     ],
+    label: 'LIMITED',
+    rating: '4.7',
+    reviews: 76,
+    collection: 'Best Sellers',
+  },
+  {
+    id: 'demo-5',
+    styleCode: 'DRS-0561',
+    name: 'Gulaab Garden Wrap Dress',
+    category: 'Dresses',
+    mrp: 2199,
+    season: 'JUST LANDED',
+    imageUrl:
+      'https://images.unsplash.com/photo-1539008835657-9e8e9680c956?auto=format&fit=crop&w=720&q=85',
+    variants: [
+      { id: 'v13', colour: 'Rose', size: 'S' },
+      { id: 'v14', colour: 'Rose', size: 'M' },
+      { id: 'v15', colour: 'Rose', size: 'L' },
+    ],
+    label: 'NEW',
+    rating: '4.9',
+    reviews: 89,
+    collection: 'New Arrivals',
   },
 ];
 
-export default function App() {
-  const [token, setToken] = useState<string>(localStorage.getItem('sr_token') || '');
-  const [email, setEmail] = useState('nikhil@kashvi.in');
-  const [password, setPassword] = useState('Kashvi@2026');
+const categories = [
+  {
+    name: 'Kurtas & sets',
+    note: 'New season',
+    image:
+      'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=460&q=80',
+    tone: 'lilac',
+    filter: 'Kurtas & Sets',
+  },
+  {
+    name: 'Sunglasses',
+    note: 'Sunny days',
+    image:
+      'https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&w=460&q=80',
+    tone: 'blue',
+    filter: 'All',
+  },
+  {
+    name: 'Shoes',
+    note: 'Step out',
+    image:
+      'https://images.unsplash.com/photo-1543163521-1bf539c55dd2?auto=format&fit=crop&w=460&q=80',
+    tone: 'peach',
+    filter: 'All',
+  },
+  {
+    name: 'Everyday edits',
+    note: 'Little treat',
+    image:
+      'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=460&q=80',
+    tone: 'yellow',
+    filter: 'Tops',
+  },
+  {
+    name: 'Dresses',
+    note: 'Made to twirl',
+    image:
+      'https://images.unsplash.com/photo-1539008835657-9e8e9680c956?auto=format&fit=crop&w=460&q=80',
+    tone: 'pink',
+    filter: 'Dresses',
+  },
+];
 
-  // Catalog & Filter States (Matches the Filter Bar in your uploaded image)
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [selectedColor, setSelectedColor] = useState('All');
-  const [selectedSize, setSelectedSize] = useState('All');
-  const [products, setProducts] = useState<any[]>(DEMO_PRODUCTS);
-  const [selectedStock, setSelectedStock] = useState<{
-    style: { id: string };
-    sites: Array<{ id: string; code: string; name: string }>;
-    variants: Array<{ id: string; colour: string; size: string }>;
-    balances: Array<{ siteId: string; skuId: string; available: number; held: number }>;
-  } | null>(null);
-  const [liveSynced, setLiveSynced] = useState(false);
-  const [heldCount, setHeldCount] = useState(3);
+const fallbackSites: Site[] = [
+  { id: 'gdn', code: 'GDN', name: 'Palda Godown' },
+  { id: 's1', code: 'S1', name: 'Vijay Nagar Store' },
+  { id: 's2', code: 'S2', name: 'MG Road Store' },
+  { id: 's3', code: 'S3', name: 'Sapna Sangeeta Store' },
+  { id: 's4', code: 'S4', name: 'Bhawarkua Store' },
+  { id: 's5', code: 'S5', name: 'Palasia Store' },
+  { id: 'out', code: 'OUT', name: 'Dewas Naka Outlet' },
+];
 
-  // Open 7-Site Stock Grid Modal when a garment card is clicked
-  const openProductStock = React.useCallback(async (productId: string) => {
+const formatPrice = (price: number) =>
+  `₹${price.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+function App() {
+  const [token, setToken] = useState(() => localStorage.getItem('sr_token') || '');
+  const [user, setUser] = useState<User | null>(() => {
+    const saved = localStorage.getItem('sr_user');
+    if (!saved) return null;
     try {
-      const res = await fetch(`${API_URL}/stock?productId=${productId}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      return JSON.parse(saved) as User;
+    } catch {
+      localStorage.removeItem('sr_user');
+      return null;
+    }
+  });
+  const [products, setProducts] = useState(demoProducts);
+  const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState('All');
+  const [activeCollection, setActiveCollection] = useState<Product['collection']>('Best Sellers');
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [cart, setCart] = useState<Product[]>([]);
+  const [selectedStock, setSelectedStock] = useState<StockData | null>(null);
+  const [showLogin, setShowLogin] = useState(false);
+  const [showCart, setShowCart] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [uploadStatus, setUploadStatus] = useState('');
+  const [toast, setToast] = useState('');
+  const [live, setLive] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const filteredProducts = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return products.filter((product) => {
+      const matchesSearch =
+        !query ||
+        product.styleCode.toLowerCase().includes(query) ||
+        product.name.toLowerCase().includes(query) ||
+        product.category.toLowerCase().includes(query);
+      const matchesCategory =
+        activeCategory === 'All' || product.category === activeCategory;
+      const matchesCollection =
+        Boolean(query) ||
+        activeCollection === 'Best Sellers' ||
+        product.collection === activeCollection;
+      return matchesSearch && matchesCategory && matchesCollection;
+    });
+  }, [activeCategory, activeCollection, products, search]);
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => setToast(''), 3200);
+  }, []);
+
+  const loadProducts = useCallback(async (authToken: string) => {
+    try {
+      const response = await fetch(`${API_URL}/catalog/products`, {
+        headers: { Authorization: `Bearer ${authToken}` },
       });
-      if (res.ok) {
-        const json = await res.json();
-        setSelectedStock(json);
-        return;
+      if (!response.ok) throw new Error('Could not load the live collection.');
+      const result = (await response.json()) as {
+        products: Array<{
+          id: string;
+          styleCode: string;
+          name: string;
+          category: string;
+          mrp: number;
+          season?: string;
+          colours: string[];
+          sizes: string[];
+        }>;
+      };
+      if (result.products.length) {
+        setProducts(
+          result.products.map((product, index) => {
+            const preview = demoProducts[index % demoProducts.length];
+            return {
+              ...preview,
+              ...product,
+              imageUrl: preview.imageUrl,
+              variants: product.colours.flatMap((colour) =>
+                product.sizes.map((size) => ({
+                  id: `${product.id}-${colour}-${size}`,
+                  colour,
+                  size,
+                })),
+              ),
+              label: 'IN STORE',
+              collection: 'Best Sellers',
+            };
+          }),
+        );
       }
     } catch {
-      // Fallback preview data for instant testing
+      notify('Showing the style preview. Sign in to load live stock.');
     }
+  }, [notify]);
 
-    const demoItem = products.find((p) => p.id === productId) || DEMO_PRODUCTS[0];
-    setSelectedStock({
-      style: demoItem,
-      sites: [
-        { id: 's-gdn', code: 'GDN', name: 'Palda Godown' },
-        { id: 's-1', code: 'S1', name: 'Vijay Nagar Store' },
-        { id: 's-2', code: 'S2', name: 'MG Road Store' },
-        { id: 's-3', code: 'S3', name: 'Sapna Sangeeta Store' },
-        { id: 's-4', code: 'S4', name: 'Bhawarkua Store' },
-        { id: 's-5', code: 'S5', name: 'Palasia Store' },
-        { id: 's-out', code: 'OUT', name: 'Dewas Naka Outlet' },
-      ],
-      variants: demoItem.variants,
-      balances: demoItem.variants.flatMap((v: { id: string }) => [
-        { siteId: 's-gdn', skuId: v.id, available: 12, held: 0 },
-        { siteId: 's-1', skuId: v.id, available: 4, held: 1 },
-        { siteId: 's-2', skuId: v.id, available: 2, held: 0 },
-        { siteId: 's-3', skuId: v.id, available: 0, held: 0 },
-        { siteId: 's-4', skuId: v.id, available: 3, held: 0 },
-        { siteId: 's-5', skuId: v.id, available: 1, held: 0 },
-        { siteId: 's-out', skuId: v.id, available: 5, held: 0 },
-      ]),
-    });
-  }, [token, products]);
-
-  // Connect Socket.io so stock updates automatically without refreshing the page
-  useEffect(() => {
-    if (!token) return;
-    const socket = io(SOCKET_URL);
-    socket.on('stock:updated', () => {
-      setLiveSynced(true);
-      if (selectedStock?.style?.id) {
-        openProductStock(selectedStock.style.id);
-      }
-      setTimeout(() => setLiveSynced(false), 3000);
-    });
-    return () => {
-      socket.disconnect();
-    };
-  }, [token, openProductStock, selectedStock?.style?.id]);
-
-  // Fetch products from backend whenever searchQuery changes
-  useEffect(() => {
-    if (!token) return;
-    const timer = setTimeout(async () => {
+  const openStock = useCallback(async (productId: string) => {
+    const product = products.find((entry) => entry.id === productId) || demoProducts[0];
+    if (token && !productId.startsWith('demo-')) {
       try {
-        const res = await fetch(`${API_URL}/products?search=${encodeURIComponent(searchQuery)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const json = await res.json();
-        if (json.data && json.data.length > 0) {
-          setProducts(json.data);
+        const response = await fetch(
+          `${API_URL}/stock?productId=${encodeURIComponent(productId)}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (response.ok) {
+          setSelectedStock((await response.json()) as StockData);
+          return;
         }
       } catch {
-        // Keep demo products visible if backend isn't started yet
+        notify('Live stock is unavailable. Showing a sample size matrix.');
       }
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [searchQuery, token]);
+    }
+    setSelectedStock({
+      style: product,
+      sites: fallbackSites,
+      variants: product.variants,
+      balances: product.variants.flatMap((variant, variantIndex) =>
+        fallbackSites.map((site, siteIndex) => ({
+          siteId: site.id,
+          skuId: variant.id,
+          available: Math.max(0, 3 + ((variantIndex + siteIndex * 3) % 13) - siteIndex),
+          held: (variantIndex + siteIndex) % 5 === 0 ? 1 : 0,
+        })),
+      ),
+    });
+  }, [notify, products, token]);
 
-  // Login Handler
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setTimeout(() => {
+      void loadProducts(token);
+    }, 0);
+    const socket = io(SOCKET_URL, { auth: { token } });
+    socket.on('connect', () => setLive(true));
+    socket.on('disconnect', () => setLive(false));
+    socket.on('connect_error', () => setLive(false));
+    socket.on('stock:updated', () => {
+      setLive(true);
+      notify('Stock just updated across your stores.');
+      void loadProducts(token);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      socket.disconnect();
+    };
+  }, [loadProducts, notify, token]);
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setLoginError('');
     try {
-      const res = await fetch(`${API_URL}/auth/login`, {
+      const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
-      const data = await res.json();
-      if (data.token) {
-        localStorage.setItem('sr_token', data.token);
-        setToken(data.token);
-      } else {
-        alert(data.error || 'Invalid login');
+      const result = (await response.json()) as LoginResponse & { error?: string };
+      if (!response.ok || !result.token) {
+        throw new Error(result.error || 'Unable to sign in.');
       }
-    } catch {
-      // Allow offline UI preview mode if backend is not running yet
-      setToken('preview-mode-token');
+      localStorage.setItem('sr_token', result.token);
+      localStorage.setItem('sr_user', JSON.stringify(result.user));
+      setToken(result.token);
+      setUser(result.user);
+      setPassword('');
+      setShowLogin(false);
+      notify(`Welcome back, ${result.user.name}.`);
+    } catch (error) {
+      setLoginError(
+        error instanceof TypeError
+          ? `Cannot reach the StockRoom API at ${API_ORIGIN}. Start the backend server and try again.`
+          : error instanceof Error
+            ? error.message
+            : 'Unable to sign in.',
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
-  // Handle Excel File Upload (KASHVI_STOCK_DUMP_18NOV.xlsx)
-  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.[0]) return;
+  const handleUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !token) return;
     const formData = new FormData();
-    formData.append('file', e.target.files[0]);
-
-    const res = await fetch(`${API_URL}/import/excel`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      body: formData,
-    });
-    const data = await res.json();
-    alert(`Excel Import Started in Background! Job ID: ${data.jobId}`);
+    formData.append('file', file);
+    setUploadStatus('Uploading your stock file…');
+    try {
+      const response = await fetch(`${API_URL}/imports/stock`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const result = (await response.json()) as {
+        batchId?: string;
+        status?: string;
+        error?: string;
+        duplicate?: boolean;
+      };
+      if (!response.ok) throw new Error(result.error || 'Upload failed.');
+      setUploadStatus(
+        result.duplicate
+          ? `This file was already uploaded · ${result.status}`
+          : `Import queued · ${result.batchId?.slice(0, 8)}`,
+      );
+      notify('Your stock import is in progress.');
+    } catch (error) {
+      setUploadStatus(error instanceof Error ? error.message : 'Upload failed.');
+    }
   };
 
-  // Filter displayed products based on dropdown selections
-  const filteredProducts = products.filter((p) => {
-    const matchSearch =
-      p.styleCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchCat = selectedCategory === 'All' || p.category === selectedCategory;
-    const matchColor =
-      selectedColor === 'All' || p.variants?.some((v: any) => v.colour.toLowerCase() === selectedColor.toLowerCase());
-    const matchSize =
-      selectedSize === 'All' || p.variants?.some((v: any) => v.size === selectedSize);
-    return matchSearch && matchCat && matchColor && matchSize;
-  });
+  const addToBag = (product: Product) => {
+    setCart((items) => [...items, product]);
+    notify(`${product.name} added to your bag.`);
+  };
 
-  // LOGIN SCREEN
-  if (!token) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-pink-50 via-rose-50 to-amber-50 flex items-center justify-center p-4">
-        <form onSubmit={handleLogin} className="bg-white p-8 rounded-3xl shadow-xl w-full max-w-md border border-pink-100">
-          <div className="text-center mb-6">
-            <span className="bg-gradient-to-r from-[#FF3F6C] to-[#FF905A] text-white font-black px-4 py-1.5 rounded-full text-xs tracking-widest">
-              KASHVI STOCKROOM
-            </span>
-            <h1 className="text-2xl font-black text-gray-900 mt-4">Store &amp; Godown Login</h1>
-            <p className="text-xs text-gray-500 mt-1">Indore 7-Site Inventory Management System</p>
-          </div>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Staff Email"
-            className="w-full border border-gray-200 rounded-xl px-4 py-3 mb-3 text-sm focus:border-[#FF3F6C] outline-none"
-          />
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            className="w-full border border-gray-200 rounded-xl px-4 py-3 mb-5 text-sm focus:border-[#FF3F6C] outline-none"
-          />
-          <button className="w-full bg-gradient-to-r from-[#FF3F6C] to-[#FF905A] text-white font-bold py-3 rounded-xl shadow-md hover:opacity-95 transition">
-            Enter Store Console
-          </button>
-        </form>
-      </div>
+  const toggleFavorite = (productId: string) => {
+    setFavorites((items) =>
+      items.includes(productId)
+        ? items.filter((id) => id !== productId)
+        : [...items, productId],
     );
-  }
+  };
 
-  // MAIN STOREFRONT & LIVE INVENTORY CATALOG
+  const signOut = () => {
+    localStorage.removeItem('sr_token');
+    localStorage.removeItem('sr_user');
+    setToken('');
+    setUser(null);
+    setLive(false);
+    setProducts(demoProducts);
+    setUploadStatus('');
+    notify('You have signed out.');
+  };
+
+  const selectCategory = (category: string) => {
+    setActiveCategory(category);
+    setMobileMenu(false);
+    document.getElementById('trending')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    document.getElementById('trending')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* 1. Top Sticky Navbar */}
-      <Navbar
-        searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
-        liveSynced={liveSynced}
-        heldCount={heldCount}
-        onExcelUpload={handleExcelUpload}
-        onLogout={() => {
-          localStorage.removeItem('sr_token');
-          setToken('');
-        }}
-      />
-
-      {/* 2. Vibrant Hero Banner */}
-      <HeroBanner />
-
-      {/* 3. Filter & Sorting Bar (Matches "Filter by Categories / Color / Size" in your uploaded image) */}
-      <div id="catalog" className="max-w-7xl mx-auto w-full px-6 pt-8 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-4">
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="font-bold text-gray-800 mr-1">Filter by:</span>
-
-            {/* Category Filter */}
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="bg-white border border-gray-200 rounded-full px-4 py-1.5 font-semibold text-gray-700 focus:border-[#FF3F6C] outline-none"
-            >
-              <option value="All">All Categories</option>
-              <option value="Kurtas">Kurtas</option>
-              <option value="Bottoms">Palazzos &amp; Bottoms</option>
-              <option value="Dupattas">Dupattas</option>
-              <option value="Suit Sets">Suit Sets</option>
-            </select>
-
-            {/* Colour Filter */}
-            <select
-              value={selectedColor}
-              onChange={(e) => setSelectedColor(e.target.value)}
-              className="bg-white border border-gray-200 rounded-full px-4 py-1.5 font-semibold text-gray-700 focus:border-[#FF3F6C] outline-none"
-            >
-              <option value="All">All Colours</option>
-              <option value="Maroon">Maroon</option>
-              <option value="Wine">Wine</option>
-              <option value="Pink">Pink</option>
-              <option value="Off White">Off White</option>
-              <option value="Blue">Blue</option>
-              <option value="Yellow">Yellow</option>
-            </select>
-
-            {/* Size Filter */}
-            <select
-              value={selectedSize}
-              onChange={(e) => setSelectedSize(e.target.value)}
-              className="bg-white border border-gray-200 rounded-full px-4 py-1.5 font-semibold text-gray-700 focus:border-[#FF3F6C] outline-none"
-            >
-              <option value="All">All Sizes</option>
-              <option value="S">S</option>
-              <option value="M">M</option>
-              <option value="L">L</option>
-              <option value="XL">XL</option>
-              <option value="XXL">XXL</option>
-              <option value="Free">Free Size</option>
-            </select>
-          </div>
-
-          <div className="text-xs font-bold text-gray-500">
-            Showing <span className="text-[#FF3F6C]">{filteredProducts.length}</span> styles
-          </div>
-        </div>
+    <div className="shop-page">
+      <div className="promo-strip">
+        <span><Truck size={14} /> Free shipping on orders over ₹2,500</span>
+        <span><PackageCheck size={14} /> Easy 30-day returns</span>
+        <span><Sparkles size={14} /> New season, new you</span>
+        <a href="tel:+917315550120">Call us · +91 731 555 0120</a>
       </div>
 
-      {/* 4. Responsive 4-Column Product Grid (Exact grid structure from your uploaded image) */}
-      <main className="max-w-7xl mx-auto w-full px-6 py-6 flex-1">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {filteredProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onSelectProduct={openProductStock}
+      <header className="shop-header">
+        <a className="wordmark" href="#top" aria-label="Kashvi home">
+          <span className="wordmark-icon">K</span>
+          <span>KASHVI<small>STYLE, YOUR WAY</small></span>
+        </a>
+        <nav className={`main-nav ${mobileMenu ? 'is-open' : ''}`} aria-label="Main navigation">
+          <a className="active" href="#top">Home</a>
+          <a href="#trending">Shop <ChevronDown size={12} /></a>
+          <a href="#categories">Women <ChevronDown size={12} /></a>
+          <a href="#new-arrivals">New arrivals</a>
+          <a href="#footer">Our story</a>
+        </nav>
+        <div className="header-tools">
+          <form className="header-search" onSubmit={handleSearchSubmit}>
+            <Search size={17} />
+            <input
+              aria-label="Search styles"
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Find your style"
+              value={search}
             />
-          ))}
+            {search && (
+              <button type="button" onClick={() => setSearch('')} aria-label="Clear search">
+                <X size={15} />
+              </button>
+            )}
+          </form>
+          <button
+            className="icon-action account-action"
+            onClick={() => setShowLogin(true)}
+            type="button"
+            aria-label={user ? `Signed in as ${user.name}` : 'Staff sign in'}
+          >
+            <UserRound size={20} />
+          </button>
+          {token && (
+            <span className={`live-indicator ${live ? 'is-live' : ''}`}>
+              <i /> {live ? 'Live' : 'Connecting'}
+            </span>
+          )}
+          {token && (
+            <label className="import-action" title="Import stock spreadsheet">
+              <PackageCheck size={17} />
+              <span>Stock import</span>
+              <input accept=".xlsx" onChange={handleUpload} type="file" />
+            </label>
+          )}
+          <button
+            className="icon-action bag-action"
+            onClick={() => setShowCart(true)}
+            type="button"
+            aria-label={`Shopping bag, ${cart.length} items`}
+          >
+            <ShoppingBag size={20} />
+            <span className="icon-count">{cart.length}</span>
+          </button>
+          <button
+            className="mobile-menu-button"
+            onClick={() => setMobileMenu(!mobileMenu)}
+            type="button"
+            aria-label="Toggle menu"
+          >
+            {mobileMenu ? <X size={21} /> : <Menu size={21} />}
+          </button>
         </div>
+      </header>
 
-        {/* Pagination Controls (Matches 1 2 3 4 -> at bottom of your uploaded image) */}
-        <div className="flex justify-center items-center gap-2 mt-12 mb-6">
-          <button className="w-9 h-9 rounded-full bg-[#FF3F6C] text-white font-bold text-sm shadow">1</button>
-          <button className="w-9 h-9 rounded-full bg-white border border-gray-200 text-gray-700 hover:border-[#FF3F6C] font-bold text-sm">2</button>
-          <button className="w-9 h-9 rounded-full bg-white border border-gray-200 text-gray-700 hover:border-[#FF3F6C] font-bold text-sm">3</button>
-          <button className="w-9 h-9 rounded-full bg-white border border-gray-200 text-gray-700 hover:border-[#FF3F6C] font-bold text-sm">→</button>
-        </div>
+      <nav className="category-ribbon" id="categories" aria-label="Shop departments">
+        {[
+          ['✺', 'Women’s clothing'],
+          ['◉', 'Accessories'],
+          ['♧', 'Sunglasses'],
+          ['⌁', 'Shoes'],
+          ['◇', 'Bags'],
+          ['✧', 'Jewellery'],
+        ].map(([icon, label]) => (
+          <button key={label} onClick={() => selectCategory(label === 'Women’s clothing' ? 'All' : label === 'Accessories' ? 'Tops' : 'All')} type="button">
+            <span aria-hidden="true">{icon}</span>{label}
+          </button>
+        ))}
+        <a href="#footer" className="help-link"><Sparkles size={15} /> Need a little help?</a>
+      </nav>
+
+      <main id="top">
+        <section className="hero">
+          <div className="hero-copy">
+            <span className="eyebrow"><span className="eyebrow-dot" /> THE NEW SEASON IS HERE</span>
+            <h1>Refresh your<br /><span>everyday vibe.</span></h1>
+            <p>Feel-good favourites, joyful colours, and little details that make the day yours.</p>
+            <div className="hero-buttons">
+              <a className="button-primary" href="#trending">Shop the edit <ArrowRight size={17} /></a>
+              <a className="button-quiet" href="#new-arrivals">Explore collection</a>
+            </div>
+            <div className="hero-footnote"><span /> Thoughtfully picked for your everyday</div>
+          </div>
+          <div className="hero-image">
+            <img
+              src="https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1500&q=90"
+              alt="Model in a bright, modern spring outfit"
+              fetchPriority="high"
+            />
+            <span className="hero-sticker">A little<br /><b>more you</b></span>
+            <span className="hero-image-note">THE FEEL-GOOD EDIT · SS26</span>
+          </div>
+          <div className="hero-bottom">
+            <span className="active-dot" /><span /><span />
+            <span className="hero-index">01 <i /> 03</span>
+          </div>
+        </section>
+
+        <section className="category-cards section-wrap" aria-label="Shop the edit">
+          {categories.map((category) => (
+            <button
+              className={`category-card tone-${category.tone}`}
+              key={category.name}
+              onClick={() => selectCategory(category.filter)}
+              type="button"
+            >
+              <img src={category.image} alt="" loading="lazy" />
+              <span className="category-card-copy">
+                <small>{category.note}</small>
+                <strong>{category.name}</strong>
+                <span>Shop now <ArrowRight size={13} /></span>
+              </span>
+            </button>
+          ))}
+        </section>
+
+        <section className="trending section-wrap" id="trending">
+          <div className="section-title">
+            <span className="eyebrow">YOUR NEXT FAVOURITE</span>
+            <h2>Trending now</h2>
+            <span className="title-underline" />
+          </div>
+          <div className="collection-tabs" role="tablist" aria-label="Product collections">
+            {(['Best Sellers', 'New Arrivals', 'Top Rated'] as const).map((collection) => (
+              <button
+                aria-selected={activeCollection === collection}
+                className={activeCollection === collection ? 'selected' : ''}
+                key={collection}
+                onClick={() => setActiveCollection(collection)}
+                role="tab"
+                type="button"
+              >
+                {collection}
+              </button>
+            ))}
+          </div>
+          <div className="product-grid">
+            {filteredProducts.map((product, index) => (
+              <article className="product-card" key={product.id} style={{ animationDelay: `${index * 70}ms` }}>
+                <button className="product-image-button" onClick={() => void openStock(product.id)} type="button" aria-label={`See details for ${product.name}`}>
+                  <img src={product.imageUrl} alt={product.name} loading="lazy" />
+                  <span className="product-tag">{product.label}</span>
+                  <span className="quick-view">Quick view <ArrowRight size={14} /></span>
+                </button>
+                <button
+                  aria-label={favorites.includes(product.id) ? 'Remove from wishlist' : 'Add to wishlist'}
+                  aria-pressed={favorites.includes(product.id)}
+                  className={`favorite-button ${favorites.includes(product.id) ? 'is-favorite' : ''}`}
+                  onClick={() => toggleFavorite(product.id)}
+                  type="button"
+                >
+                  <Heart size={18} fill={favorites.includes(product.id) ? 'currentColor' : 'none'} />
+                </button>
+                <div className="product-info">
+                  <div className="rating"><span>★★★★★</span> {product.rating} <small>({product.reviews})</small></div>
+                  <p className="product-category">{product.category} <span>·</span> {product.styleCode}</p>
+                  <h3>{product.name}</h3>
+                  <div className="product-price-row">
+                    <strong>{formatPrice(product.mrp)}</strong>
+                    <del>{formatPrice(Math.round(product.mrp * 1.28))}</del>
+                    <span>{Math.round((1 - 1 / 1.28) * 100)}% off</span>
+                  </div>
+                  <button className="add-button" onClick={() => addToBag(product)} type="button">
+                    <ShoppingBag size={15} /> Add to bag
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          {filteredProducts.length === 0 && (
+            <div className="empty-products">
+              No styles found. Try a different search or collection.
+              <button onClick={() => { setSearch(''); setActiveCategory('All'); }} type="button">Clear filters</button>
+            </div>
+          )}
+          <button className="view-all-button" onClick={() => { setActiveCategory('All'); setSearch(''); setActiveCollection('Best Sellers'); }} type="button">
+            Explore all styles <ArrowRight size={16} />
+          </button>
+        </section>
+
+        <section className="service-strip section-wrap" aria-label="Our promises">
+          <div><span className="service-icon lavender"><Truck size={20} /></span><span><strong>Free shipping</strong><small>On orders over ₹2,500</small></span></div>
+          <div><span className="service-icon pink"><PackageCheck size={20} /></span><span><strong>Easy returns</strong><small>30 days, no fuss</small></span></div>
+          <div><span className="service-icon blue"><ShieldCheck size={20} /></span><span><strong>Secure checkout</strong><small>Your details stay safe</small></span></div>
+          <div><span className="service-icon yellow"><Heart size={20} /></span><span><strong>Here to help</strong><small>Real people, real quick</small></span></div>
+        </section>
+
+        <section className="arrival-banner" id="new-arrivals">
+          <div className="arrival-copy">
+            <span className="eyebrow">A FRESH LITTLE SOMETHING</span>
+            <h2>New arrivals,<br /><span>just for you.</span></h2>
+            <p>Easy layers and standout pieces to make every plan feel special.</p>
+            <a className="button-primary" href="#trending">Meet the new edit <ArrowRight size={16} /></a>
+          </div>
+          <div className="arrival-image">
+            <img
+              src="https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1100&q=85"
+              alt="Friends exploring new-season fashion"
+              loading="lazy"
+            />
+          </div>
+          <span className="arrival-sparkle sparkle-one">✳</span>
+          <span className="arrival-sparkle sparkle-two">✦</span>
+        </section>
+
+        <section className="brand-strip section-wrap" aria-label="Curated labels">
+          <span>MADE FOR YOUR MOMENTS</span>
+          <div><b>kashvi</b><i>INDYA</i><b className="brand-serif">AURELIA</b><i>rangriti</i><b className="brand-serif">SUNDAY</b><i>AND MORE</i></div>
+        </section>
       </main>
 
-      {/* 5. Dark Footer (Matches the sleek dark footer at the bottom of your uploaded image) */}
-      <footer className="bg-gray-950 text-gray-300 mt-12">
-        <div className="max-w-7xl mx-auto px-6 py-12 grid grid-cols-1 md:grid-cols-4 gap-8 text-sm">
-          <div>
-            <h4 className="text-white font-black text-lg tracking-wide">KASHVI APPAREL</h4>
-            <p className="text-xs text-gray-400 mt-2 leading-relaxed">
-              Godown: 27, Palda Industrial Area, Indore 452020.<br />
-              StockRoom Release 1.0 • Built by LogicVeda Delivery Team.
-            </p>
+      <footer className="shop-footer" id="footer">
+        <div className="footer-inner">
+          <div className="footer-brand">
+            <a className="wordmark footer-wordmark" href="#top"><span className="wordmark-icon">K</span><span>KASHVI<small>STYLE, YOUR WAY</small></span></a>
+            <p>Pieces to feel good in. Thoughtfully chosen, always you.</p>
           </div>
-          <div>
-            <h5 className="text-white font-bold mb-3">Indore Stores</h5>
-            <ul className="space-y-1.5 text-xs text-gray-400">
-              <li>Vijay Nagar (S1)</li>
-              <li>MG Road (S2)</li>
-              <li>Sapna Sangeeta (S3)</li>
-              <li>Bhawarkua &amp; Palasia (S4, S5)</li>
-            </ul>
-          </div>
-          <div>
-            <h5 className="text-white font-bold mb-3">Operations</h5>
-            <ul className="space-y-1.5 text-xs text-gray-400">
-              <li>Dewas Naka Outlet (OUT)</li>
-              <li>Tempo Challan Print</li>
-              <li>Monday Ageing List</li>
-              <li>Blind Rack Count</li>
-            </ul>
-          </div>
-          <div>
-            <h5 className="text-white font-bold mb-3">Quick Help</h5>
-            <p className="text-xs text-gray-400">
-              Click any garment card to view live size counts across all 7 sites or reserve a 3-day customer hold.
-            </p>
-          </div>
+          <div><strong>Explore</strong><a href="#categories">Shop all</a><a href="#trending">Bestsellers</a><a href="#new-arrivals">New arrivals</a></div>
+          <div><strong>Need a hand?</strong><a href="mailto:hello@kashvi.in">Contact us</a><a href="#footer">Shipping & returns</a><a href="#footer">FAQs</a></div>
+          <div className="footer-note"><strong>A little note from us</strong><p>Sign in for live stock availability across our Indore stores and godown.</p>{user && <span><Check size={14} /> Signed in as {user.name}</span>}{token && <button onClick={signOut} type="button">Sign out</button>}</div>
         </div>
+        <div className="footer-bottom"><span>© 2026 Kashvi · Made with a little extra love</span><span>Indore, India</span></div>
       </footer>
 
-      {/* 6. Live 7-Site Stock Matrix Popup Modal */}
-      <StockModal
-        stockData={selectedStock}
-        onClose={() => setSelectedStock(null)}
-        onPlaceHold={(skuId, siteId, customerName, phone) => {
-          setHeldCount((c) => c + 1);
-          alert(`3-Day Hold Reserved for ${customerName} (${phone})!`);
-        }}
-      />
+      {showLogin && (
+        <div className="overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLogin(false); }} role="presentation">
+          <section aria-labelledby="login-title" aria-modal="true" className="login-dialog" role="dialog">
+            <button className="dialog-close" onClick={() => setShowLogin(false)} type="button" aria-label="Close sign in"><X size={20} /></button>
+            {user ? (
+              <>
+                <span className="eyebrow">YOUR STOCKROOM</span>
+                <h2 id="login-title">Welcome, {user.name}.</h2>
+                <p>You're signed in to {user.company}. {live ? 'Live stock updates are on.' : 'Connecting to live updates…'}</p>
+                {uploadStatus && <p className="upload-status">{uploadStatus}</p>}
+                <label className="upload-button"><PackageCheck size={17} /> Import stock spreadsheet<input accept=".xlsx" onChange={handleUpload} type="file" /></label>
+                <button className="signout-button" onClick={() => { signOut(); setShowLogin(false); }} type="button">Sign out</button>
+              </>
+            ) : (
+              <form onSubmit={handleLogin}>
+                <span className="eyebrow">A LITTLE BEHIND THE SCENES</span>
+                <h2 id="login-title">Team sign in</h2>
+                <p>Sign in to see live stock at every Kashvi store.</p>
+                {loginError && <div className="login-error" role="alert">{loginError}</div>}
+                <label className="login-field">Work email<input autoComplete="username" onChange={(event) => setEmail(event.target.value)} required type="email" value={email} placeholder="you@company.com" /></label>
+                <label className="login-field">Password<input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} required type="password" value={password} placeholder="Your password" /></label>
+                <button className="button-primary login-submit" disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} /></button>
+                <small className="login-note">Access is managed by your StockRoom administrator.</small>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
+      {selectedStock && (
+        <div className="overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedStock(null); }} role="presentation">
+          <section aria-labelledby="stock-title" aria-modal="true" className="stock-dialog" role="dialog">
+            <div className="stock-dialog-head">
+              <div><span className="eyebrow">STYLE · {selectedStock.style.styleCode}</span><h2 id="stock-title">{selectedStock.style.name}</h2><p>{selectedStock.style.category} · {formatPrice(selectedStock.style.mrp)}</p></div>
+              <button className="dialog-close" onClick={() => setSelectedStock(null)} type="button" aria-label="Close stock details"><X size={20} /></button>
+            </div>
+            <div className="stock-table-wrap">
+              <table className="stock-table"><thead><tr><th>Store</th>{Array.from(new Set(selectedStock.variants.map((variant) => variant.size))).map((size) => <th key={size}>{size}</th>)}</tr></thead>
+                <tbody>{selectedStock.sites.map((site) => <tr key={site.id}><td><b>{site.code}</b><span>{site.name}</span></td>{Array.from(new Set(selectedStock.variants.map((variant) => variant.size))).map((size) => {
+                  const variant = selectedStock.variants.find((entry) => entry.size === size);
+                  const balance = selectedStock.balances.find((entry) => entry.siteId === site.id && entry.skuId === variant?.id);
+                  return <td key={size}><span className={`stock-number ${(balance?.available || 0) > 0 ? '' : 'out'}`}>{balance?.available ?? '—'}</span></td>;
+                })}</tr>)}</tbody>
+              </table>
+            </div>
+            {!token && <p className="stock-signin-note">Sample availability shown. <button onClick={() => { setSelectedStock(null); setShowLogin(true); }} type="button">Sign in to see live stock</button></p>}
+          </section>
+        </div>
+      )}
+
+      {showCart && (
+        <div className="overlay cart-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCart(false); }} role="presentation">
+          <aside aria-labelledby="cart-title" aria-modal="true" className="cart-drawer" role="dialog">
+            <div className="cart-head"><h2 id="cart-title">Your bag <span>{cart.length}</span></h2><button className="dialog-close" onClick={() => setShowCart(false)} type="button" aria-label="Close bag"><X size={20} /></button></div>
+            {cart.length ? <>
+              <div className="cart-items">{cart.map((product, index) => <div className="cart-item" key={`${product.id}-${index}`}><img src={product.imageUrl} alt="" /><div><strong>{product.name}</strong><span>{product.styleCode}</span><b>{formatPrice(product.mrp)}</b></div><button onClick={() => setCart((items) => items.filter((_, itemIndex) => itemIndex !== index))} type="button" aria-label={`Remove ${product.name}`}><X size={16} /></button></div>)}</div>
+              <div className="cart-total"><span>Subtotal</span><strong>{formatPrice(cart.reduce((sum, product) => sum + product.mrp, 0))}</strong></div>
+              <button className="button-primary checkout-button" onClick={() => notify('Checkout is coming soon.')} type="button">Continue to checkout <ArrowRight size={16} /></button>
+            </> : <div className="cart-empty"><ShoppingBag size={30} /><h3>Your bag is taking a breather</h3><p>Find something that feels like you.</p><button className="button-primary" onClick={() => setShowCart(false)} type="button">Keep browsing</button></div>}
+          </aside>
+        </div>
+      )}
+
+      {toast && <div className="toast-message" role="status">{toast}</div>}
+      {uploadStatus && token && <div className="upload-toast"><PackageCheck size={15} /> {uploadStatus}</div>}
     </div>
   );
 }
+
+export default App;
