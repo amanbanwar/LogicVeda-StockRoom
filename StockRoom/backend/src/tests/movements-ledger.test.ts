@@ -1,7 +1,20 @@
 // Import Prisma client for ledger writes & stock-on-hand aggregation
 import { PrismaClient } from '@prisma/client';
-// Import Node built-in strict assertions
-import assert from 'node:assert/strict';
+// Minimal strict assertions to avoid requiring Node.js type definitions here.
+const assert = {
+  equal(actual: unknown, expected: unknown, message?: string): void {
+    if (actual !== expected) {
+      throw new Error(message ?? `Expected ${String(actual)} to equal ${String(expected)}`);
+    }
+  },
+  ok(value: unknown, message?: string): void {
+    if (!value) {
+      throw new Error(message ?? `Expected a truthy value, got ${String(value)}`);
+    }
+  },
+};
+
+declare const process: { env: Record<string, string | undefined>; exitCode?: number };
 
 const prisma = new PrismaClient() as PrismaClient & {
   movement?: any;

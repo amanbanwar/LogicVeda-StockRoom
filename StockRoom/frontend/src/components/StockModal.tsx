@@ -147,8 +147,39 @@
 import React, { useState } from 'react';
 import { X, ShieldCheck, Truck } from 'lucide-react';
 
+interface StockVariant {
+  id: string;
+  colour: string;
+  size: string;
+}
+
+interface StockSite {
+  id: string;
+  code: string;
+  name: string;
+}
+
+interface StockBalance {
+  siteId: string;
+  skuId: string;
+  available: number;
+  held: number;
+}
+
+interface StockData {
+  style: {
+    styleCode: string;
+    category: string;
+    name: string;
+    mrp: number;
+  };
+  sites: StockSite[];
+  variants: StockVariant[];
+  balances: StockBalance[];
+}
+
 interface StockModalProps {
-  stockData: any;
+  stockData: StockData | null;
   onClose: () => void;
   onPlaceHold: (skuId: string, siteId: string, customerName: string, phone: string) => void;
 }
@@ -163,12 +194,12 @@ export const StockModal: React.FC<StockModalProps> = ({ stockData, onClose, onPl
   if (!stockData) return null;
 
   const { style, sites, variants, balances } = stockData;
-  const colours = Array.from(new Set(variants.map((v: any) => v.colour))) as string[];
+  const colours = Array.from(new Set(variants.map((variant) => variant.colour)));
 
   const getCell = (siteId: string, colour: string, size: string) => {
-    const variant = variants.find((v: any) => v.colour === colour && v.size === size);
+    const variant = variants.find((entry) => entry.colour === colour && entry.size === size);
     if (!variant) return null;
-    const bal = balances.find((b: any) => b.siteId === siteId && b.skuId === variant.id);
+    const bal = balances.find((entry) => entry.siteId === siteId && entry.skuId === variant.id);
     return {
       skuId: variant.id,
       available: bal?.available ?? 0,
@@ -258,7 +289,7 @@ export const StockModal: React.FC<StockModalProps> = ({ stockData, onClose, onPl
                     </tr>
                   </thead>
                   <tbody>
-                    {sites.map((site: any) => {
+                    {sites.map((site) => {
                       let total = 0;
                       return (
                         <tr key={site.id} className="border-b border-gray-100 hover:bg-rose-50/30">
