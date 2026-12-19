@@ -238,6 +238,7 @@ model Item {
   movements          Movement[]
   purchaseOrderLines PurchaseOrderLine[]
   transfers          Transfer[]
+  stockCounts        StockCount[]
 
   @@unique([companyId, itemCode])
 }
@@ -253,6 +254,7 @@ model ItemVariant {
   movements          Movement[]
   purchaseOrderLines PurchaseOrderLine[]
   transfers          Transfer[]
+  stockCounts        StockCount[]
 
   @@unique([itemId, colour, size])
   @@unique([itemId, variantCode])
@@ -431,25 +433,34 @@ model Transfer {
 }
 
 // Cycle Counts & Manager Approvals (Requirements R23-R25, Rule 6)
-model StockCount {
-  id        String           @id @default(uuid())
-  companyId String
-  company   Company          @relation(fields: [companyId], references: [id])
-  siteId    String
-  site      Site             @relation(fields: [siteId], references: [id])
-  rackName  String
-  status    String           @default("PENDING_APPROVAL") // PENDING_APPROVAL -> APPROVED
-  lines     StockCountLine[]
-  createdAt DateTime         @default(now())
+enum CountStatus {
+  PENDING
+  RECONCILED
+  APPROVED
+  REJECTED
 }
 
-model StockCountLine {
-  id         String     @id @default(uuid())
-  countId    String
-  count      StockCount @relation(fields: [countId], references: [id])
-  skuId      String
-  countedQty Int // Person counting never sees systemQty (Requirement R24)
-  systemQty  Int // Snapshotted at count submission
-  difference Int
-  reason     String?
+model StockCount {
+  id           String       @id @default(uuid())
+  companyId    String
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  siteId       String
+  site         Site         @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  itemId       String
+  item         Item         @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId    String?
+  variant      ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  countedQty   Int
+  systemQty    Int
+  difference   Int
+  status       CountStatus  @default(PENDING)
+  notes        String?
+  countedById  String
+  approvedById String?
+  approvedAt   DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([companyId, status])
+  @@index([companyId, siteId, itemId])
 }
