@@ -656,6 +656,162 @@ router.get('/transfers', auth_1.authenticate, async (req, res) => {
     ]);
     return res.json({ totalStockInTransit, transfers });
 });
+async function getSystemQty(companyId, siteId, itemId, variantId) {
+    const agg = await db_1.prisma.movement.aggregate({
+        where: {
+            companyId,
+            siteId,
+            itemId,
+            ...(variantId ? { variantId } : {}),
+        },
+        _sum: { quantity: true },
+    });
+    return agg._sum.quantity ?? 0;
+}
+// POST /api/v1/counts
+router.post('/counts', auth_1.authenticate, async (req, res) => {
+    const companyId = req.user.companyId;
+    const actorId = req.user.id;
+    const { siteId, itemId, variantId, countedQty, notes } = req.body ?? {};
+    if (!siteId || !itemId || typeof countedQty !== 'number' || !Number.isInteger(countedQty) || countedQty < 0) {
+        return res.status(400).json({
+            error: 'siteId, itemId, and non-negative integer countedQty are required',
+        });
+    }
+    try {
+        const result = await db_1.prisma.$transaction(async (tx) => {
+            const [site, item] = await Promise.all([
+                tx.site.findFirst({ where: { id: siteId, companyId } }),
+                tx.item.findFirst({ where: { id: itemId, companyId } }),
+            ]);
+            if (!site || !item) {
+                const error = new Error('Count site and item must belong to the company');
+                error.statusCode = 400;
+                throw error;
+            }
+            const agg = await tx.movement.aggregate({
+                where: {
+                    companyId,
+                    siteId,
+                    itemId,
+                    ...(variantId ? { variantId } : {}),
+                },
+                _sum: { quantity: true },
+            });
+            const systemQty = agg._sum.quantity ?? 0;
+            const difference = countedQty - systemQty;
+            const status = difference === 0 ? 'RECONCILED' : 'PENDING';
+            const count = await tx.stockCount.create({
+                data: {
+                    companyId,
+                    siteId,
+                    itemId,
+                    variantId: variantId ?? null,
+                    countedQty,
+                    systemQty,
+                    difference,
+                    status,
+                    notes: notes ? String(notes).trim() : null,
+                    countedById: actorId,
+                },
+            });
+            return { count, movementCreated: false };
+        });
+        return res.status(201).json(result);
+    }
+    catch (error) {
+        if (error?.statusCode)
+            return res.status(error.statusCode).json({ error: error.message });
+        console.error('Stock count create error:', error);
+        return res.status(500).json({ error: 'Failed to record stock count' });
+    }
+});
+// POST /api/v1/counts/:id/approve
+router.post('/counts/:id/approve', auth_1.authenticate, async (req, res) => {
+    const companyId = req.user.companyId;
+    const actorId = req.user.id;
+    const { id } = req.params;
+    try {
+        const result = await db_1.prisma.$transaction(async (tx) => {
+            const count = await tx.stockCount.findFirst({ where: { id, companyId } });
+            if (!count)
+                return { status: 404, error: 'Stock count not found' };
+            if (count.status !== 'PENDING') {
+                return {
+                    status: 409,
+                    error: `Count cannot be approved from ${count.status} status`,
+                };
+            }
+            if (count.difference === 0) {
+                const reconciled = await tx.stockCount.update({
+                    where: { id: count.id },
+                    data: { status: 'RECONCILED', approvedById: actorId, approvedAt: new Date() },
+                });
+                return { status: 200, count: reconciled, movement: null };
+            }
+            const actor = await resolveActor(tx, actorId);
+            if (!actor) {
+                return { status: 403, error: 'Authenticated actor is not an auditable staff user' };
+            }
+            const approved = await tx.stockCount.updateMany({
+                where: { id: count.id, companyId, status: 'PENDING' },
+                data: {
+                    status: 'APPROVED',
+                    approvedById: actorId,
+                    approvedAt: new Date(),
+                },
+            });
+            if (approved.count !== 1) {
+                return { status: 409, error: 'Stock count changed while approving' };
+            }
+            const movement = await tx.movement.create({
+                data: {
+                    companyId,
+                    siteId: count.siteId,
+                    itemId: count.itemId,
+                    variantId: count.variantId,
+                    quantity: count.difference,
+                    movementType: 'ADJUSTMENT',
+                    reason: `Approved stock count ${count.id}`,
+                    actorId: actor.id,
+                    idempotencyKey: `CNT:${count.id}:ADJ`,
+                },
+            });
+            const updatedCount = await tx.stockCount.findUnique({ where: { id: count.id } });
+            return { status: 200, count: updatedCount, movement };
+        });
+        if ('error' in result)
+            return res.status(result.status).json({ error: result.error });
+        if (result.movement) {
+            const io = req.app.get('io');
+            if (io) {
+                io.to(companyId).emit('stock:updated', {
+                    itemId: result.movement.itemId,
+                    siteId: result.movement.siteId,
+                    quantity: result.movement.quantity,
+                    movementType: 'ADJUSTMENT',
+                });
+            }
+        }
+        return res.status(200).json(result);
+    }
+    catch (error) {
+        if (error?.code === 'P2002') {
+            return res.status(409).json({ error: 'Stock count adjustment already recorded' });
+        }
+        console.error('Stock count approve error:', error);
+        return res.status(500).json({ error: 'Failed to approve stock count' });
+    }
+});
+// GET /api/v1/counts
+router.get('/counts', auth_1.authenticate, async (req, res) => {
+    const companyId = req.user.companyId;
+    const counts = await db_1.prisma.stockCount.findMany({
+        where: { companyId },
+        orderBy: { createdAt: 'desc' },
+    });
+    return res.json({ counts });
+});
 // POST /api/v1/purchase-orders/:poId/lines/:lineId/receive
 // POST /api/v1/purchase-orders/:poId/receive (body may contain lineId)
 router.post('/purchase-orders/:poId/lines/:lineId/receive', auth_1.authenticate, async (req, res) => receivePurchaseOrder(req, res));

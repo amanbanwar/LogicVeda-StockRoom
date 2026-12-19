@@ -8,6 +8,7 @@
     "seed": "tsx prisma/seed.ts",
     "test:receipts": "tsx src/tests/purchase-order-receipts.test.ts",
     "test:transfers": "tsx src/tests/transfers.test.ts",
+    "test:counts": "tsx src/tests/counts.test.ts",
     "postinstall": "prisma skills sync || exit 0"
   },
   "dependencies": {
