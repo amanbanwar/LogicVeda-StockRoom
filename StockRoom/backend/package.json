@@ -9,6 +9,7 @@
     "test:receipts": "tsx src/tests/purchase-order-receipts.test.ts",
     "test:transfers": "tsx src/tests/transfers.test.ts",
     "test:counts": "tsx src/tests/counts.test.ts",
+    "test:isolation": "tsx src/tests/company-isolation.test.ts",
     "postinstall": "prisma skills sync || exit 0"
   },
   "dependencies": {
@@ -31,7 +32,9 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.3.0",
     "@types/node": "^26.6.11",
+    "@types/supertest": "^7.2.1",
     "prisma": "^7.10.1",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
