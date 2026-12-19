@@ -237,6 +237,7 @@ model Item {
   variants           ItemVariant[]
   movements          Movement[]
   purchaseOrderLines PurchaseOrderLine[]
+  transfers          Transfer[]
 
   @@unique([companyId, itemCode])
 }
@@ -251,6 +252,7 @@ model ItemVariant {
   createdAt          DateTime            @default(now())
   movements          Movement[]
   purchaseOrderLines PurchaseOrderLine[]
+  transfers          Transfer[]
 
   @@unique([itemId, colour, size])
   @@unique([itemId, variantCode])
@@ -394,29 +396,38 @@ model PurchaseOrderLine {
 }
 
 // Two-Step Site Transfers (Requirements R18-R20)
-model Transfer {
-  id            String         @id @default(uuid())
-  companyId     String
-  company       Company        @relation(fields: [companyId], references: [id])
-  challanNo     String         @unique
-  fromSiteId    String
-  fromSite      Site           @relation("FromSite", fields: [fromSiteId], references: [id])
-  toSiteId      String
-  toSite        Site           @relation("ToSite", fields: [toSiteId], references: [id])
-  vehicleNo     String?
-  status        String         @default("DISPATCHED") // DISPATCHED -> RECEIVED / SHORTFALL_PENDING
-  shortfallNote String?
-  lines         TransferLine[]
-  createdAt     DateTime       @default(now())
+enum TransferStatus {
+  DRAFT
+  DISPATCHED
+  RECEIVED
 }
 
-model TransferLine {
-  id            String   @id @default(uuid())
-  transferId    String
-  transfer      Transfer @relation(fields: [transferId], references: [id])
-  skuId         String
-  dispatchedQty Int
-  receivedQty   Int?
+model Transfer {
+  id           String         @id @default(uuid())
+  companyId    String
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fromSiteId   String
+  fromSite     Site           @relation("FromSite", fields: [fromSiteId], references: [id], onDelete: Restrict)
+  toSiteId     String
+  toSite       Site           @relation("ToSite", fields: [toSiteId], references: [id], onDelete: Restrict)
+  itemId       String
+  item         Item           @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId    String?
+  variant      ItemVariant?   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity     Int
+  status       TransferStatus @default(DRAFT)
+  notes        String?
+  createdById  String
+  dispatchedBy String?
+  dispatchedAt DateTime?
+  receivedBy   String?
+  receivedAt   DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([companyId, status])
+  @@index([companyId, fromSiteId])
+  @@index([companyId, toSiteId])
 }
 
 // Cycle Counts & Manager Approvals (Requirements R23-R25, Rule 6)
