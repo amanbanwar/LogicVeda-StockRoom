@@ -14,17 +14,17 @@ model Company {
   isActive  Boolean  @default(true) // Rule 10: Nothing is deleted, marked inactive
   createdAt DateTime @default(now())
 
-  sites         Site[]
-  users         User[]
-  styles        Style[]
-  orders        PurchaseOrder[]
-  transfers     Transfer[]
-  counts        StockCount[]
-  staffRoles    StaffRole[]
-  staffUsers    StaffUser[]
-  items         Item[]
-  movements     Movement[]
-  importBatches ImportBatch[]
+  sites          Site[]
+  users          User[]
+  styles         Style[]
+  transfers      Transfer[]
+  counts         StockCount[]
+  staffRoles     StaffRole[]
+  staffUsers     StaffUser[]
+  items          Item[]
+  movements      Movement[]
+  importBatches  ImportBatch[]
+  purchaseOrders PurchaseOrder[]
 }
 
 enum SiteType {
@@ -44,16 +44,17 @@ model Site {
   address   String?
   isActive  Boolean  @default(true)
 
-  createdAt     DateTime        @default(now())
-  locations     Location[]
-  users         UserSite[]
-  movements     StockMovement[]
-  itemMovements Movement[]
-  holds         CustomerHold[]
-  staffLinks    StaffUserSite[]
-  transfersFrom Transfer[]      @relation("FromSite")
-  transfersTo   Transfer[]      @relation("ToSite")
-  counts        StockCount[]
+  createdAt      DateTime        @default(now())
+  locations      Location[]
+  users          UserSite[]
+  movements      StockMovement[]
+  itemMovements  Movement[]
+  holds          CustomerHold[]
+  staffLinks     StaffUserSite[]
+  transfersFrom  Transfer[]      @relation("FromSite")
+  transfersTo    Transfer[]      @relation("ToSite")
+  counts         StockCount[]
+  purchaseOrders PurchaseOrder[]
 
   @@unique([companyId, code])
 }
@@ -116,19 +117,20 @@ model StaffRole {
 }
 
 model StaffUser {
-  id            String          @id @default(uuid())
-  companyId     String
-  company       Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  roleId        String
-  role          StaffRole       @relation(fields: [roleId], references: [id])
-  email         String          @unique
-  name          String
-  passwordHash  String
-  isActive      Boolean         @default(true)
-  createdAt     DateTime        @default(now())
-  sites         StaffUserSite[]
-  movements     Movement[]
-  importBatches ImportBatch[]
+  id             String          @id @default(uuid())
+  companyId      String
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  roleId         String
+  role           StaffRole       @relation(fields: [roleId], references: [id])
+  email          String          @unique
+  name           String
+  passwordHash   String
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  sites          StaffUserSite[]
+  movements      Movement[]
+  importBatches  ImportBatch[]
+  purchaseOrders PurchaseOrder[]
 }
 
 model StaffUserSite {
@@ -220,55 +222,58 @@ model StockMovement {
 }
 
 model Item {
-  id             String        @id @default(uuid())
-  companyId      String
-  company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  itemCode       String
-  name           String
-  category       String
-  fabric         String?
-  supplier       String?
-  season         String?
-  mrp            Float
-  isDiscontinued Boolean       @default(false)
-  createdAt      DateTime      @default(now())
-  variants       ItemVariant[]
-  movements      Movement[]
+  id                 String              @id @default(uuid())
+  companyId          String
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  itemCode           String
+  name               String
+  category           String
+  fabric             String?
+  supplier           String?
+  season             String?
+  mrp                Float
+  isDiscontinued     Boolean             @default(false)
+  createdAt          DateTime            @default(now())
+  variants           ItemVariant[]
+  movements          Movement[]
+  purchaseOrderLines PurchaseOrderLine[]
 
   @@unique([companyId, itemCode])
 }
 
 model ItemVariant {
-  id          String     @id @default(uuid())
-  itemId      String
-  item        Item       @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  colour      String
-  size        String
-  variantCode String
-  createdAt   DateTime   @default(now())
-  movements   Movement[]
+  id                 String              @id @default(uuid())
+  itemId             String
+  item               Item                @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  colour             String
+  size               String
+  variantCode        String
+  createdAt          DateTime            @default(now())
+  movements          Movement[]
+  purchaseOrderLines PurchaseOrderLine[]
 
   @@unique([itemId, colour, size])
   @@unique([itemId, variantCode])
 }
 
 model Movement {
-  id           String       @id @default(uuid())
-  companyId    String
-  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  siteId       String
-  site         Site         @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  itemId       String
-  item         Item         @relation(fields: [itemId], references: [id], onDelete: Restrict)
-  variantId    String?
-  variant      ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
-  quantity     Int
-  movementType String
-  reason       String?
-  actorId      String
-  actor        StaffUser    @relation(fields: [actorId], references: [id], onDelete: Restrict)
-  importKey    String?      @unique
-  createdAt    DateTime     @default(now())
+  id             String       @id @default(uuid())
+  companyId      String
+  company        Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  siteId         String
+  site           Site         @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  itemId         String
+  item           Item         @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId      String?
+  variant        ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity       Int
+  movementType   String
+  reason         String?
+  actorId        String
+  actor          StaffUser    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  importKey      String?      @unique
+  idempotencyKey String?      @unique
+  createdAt      DateTime     @default(now())
 
   @@index([companyId, siteId, itemId])
   @@index([companyId, siteId, variantId])
@@ -347,23 +352,45 @@ model CustomerHold {
 }
 
 // Purchase Orders & Receiving (Requirements R14-R17)
+enum PurchaseOrderStatus {
+  OPEN
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
 model PurchaseOrder {
-  id        String              @id @default(uuid())
-  companyId String
-  company   Company             @relation(fields: [companyId], references: [id])
-  poNumber  String
-  supplier  String
-  siteId    String
-  lines     PurchaseOrderLine[]
+  id           String              @id @default(uuid())
+  companyId    String
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  siteId       String
+  site         Site                @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  poNumber     String
+  supplierName String
+  status       PurchaseOrderStatus @default(OPEN)
+  createdById  String
+  createdBy    StaffUser           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  lines        PurchaseOrderLine[]
+
+  @@unique([companyId, poNumber])
+  @@index([companyId, siteId])
 }
 
 model PurchaseOrderLine {
-  id          String        @id @default(uuid())
-  poId        String
-  po          PurchaseOrder @relation(fields: [poId], references: [id])
-  skuId       String
-  orderedQty  Int
-  receivedQty Int           @default(0) // Checked atomically to prevent over-receipt
+  id              String        @id @default(uuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  itemId          String
+  item            Item          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  variantId       String?
+  variant         ItemVariant?  @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  orderedQty      Int
+  receivedQty     Int           @default(0)
+
+  @@index([purchaseOrderId])
+  @@index([itemId])
 }
 
 // Two-Step Site Transfers (Requirements R18-R20)

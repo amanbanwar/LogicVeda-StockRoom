@@ -298,4 +298,194 @@ router.post('/movements', authenticate, async (req: AuthRequest, res) => {
   return res.status(201).json({ movement });
 });
 
+// POST /api/v1/purchase-orders/:poId/lines/:lineId/receive
+// POST /api/v1/purchase-orders/:poId/receive (body may contain lineId)
+router.post(
+  '/purchase-orders/:poId/lines/:lineId/receive',
+  authenticate,
+  async (req: AuthRequest, res) => receivePurchaseOrder(req, res),
+);
+
+router.post('/purchase-orders/:poId/receive', authenticate, async (req: AuthRequest, res) =>
+  receivePurchaseOrder(req, res),
+);
+
+async function receivePurchaseOrder(req: AuthRequest, res: any) {
+  const companyId = req.user!.companyId;
+  const authenticatedActorId = req.user!.id;
+  const poId = String(req.params.poId ?? '').trim();
+  const lineId = String(req.params.lineId ?? req.body?.lineId ?? '').trim();
+  const incomingQty = req.body?.quantity ?? req.body?.incomingQty ?? req.body?.qty;
+  const idempotencyKey =
+    typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
+      ? req.body.idempotencyKey.trim()
+      : null;
+
+  if (!poId || !lineId) {
+    return res.status(400).json({ error: 'poId and lineId are required' });
+  }
+  if (typeof incomingQty !== 'number' || !Number.isInteger(incomingQty) || incomingQty <= 0) {
+    return res.status(400).json({ error: 'A positive integer receipt quantity is required' });
+  }
+
+  try {
+    const result = await (prisma as any).$transaction(async (tx: any) => {
+      const scopedIdempotencyKey = idempotencyKey ? `${companyId}:${idempotencyKey}` : null;
+      if (idempotencyKey) {
+        const existing = await tx.movement.findUnique({
+          where: { idempotencyKey: scopedIdempotencyKey },
+        });
+        if (existing && existing.companyId === companyId) {
+          const line = await tx.purchaseOrderLine.findFirst({
+            where: { id: lineId, purchaseOrder: { id: poId, companyId } },
+            include: { purchaseOrder: true },
+          });
+          if (!line) {
+            const error: any = new Error('Purchase order line not found');
+            error.statusCode = 404;
+            throw error;
+          }
+          return {
+            movement: existing,
+            line,
+            status: line.purchaseOrder.status,
+            openQty: line.orderedQty - line.receivedQty,
+            idempotentReplay: true,
+          };
+        }
+      }
+
+      const po = await tx.purchaseOrder.findFirst({
+        where: { id: poId, companyId },
+        include: { lines: true },
+      });
+      if (!po) {
+        return { error: 'Purchase order not found', status: 404 as const };
+      }
+
+      const line = po.lines.find((candidate: { id: string }) => candidate.id === lineId);
+      if (!line) {
+        return { error: 'Purchase order line not found', status: 404 as const };
+      }
+      if (po.status === 'CANCELLED') {
+        return { error: 'Cannot receive against a cancelled purchase order', status: 409 as const };
+      }
+
+      if (line.receivedQty + incomingQty > line.orderedQty) {
+        return {
+          error: `Over-receipt rejected: ${line.receivedQty + incomingQty} would exceed orderedQty ${line.orderedQty}`,
+          status: 409 as const,
+        };
+      }
+
+      // The conditional update prevents another concurrent receipt from bypassing the PO limit.
+      const updated = await tx.purchaseOrderLine.updateMany({
+        where: {
+          id: line.id,
+          purchaseOrderId: po.id,
+          receivedQty: { lte: line.orderedQty - incomingQty },
+        },
+        data: { receivedQty: { increment: incomingQty } },
+      });
+      if (updated.count !== 1) {
+        const error: any = new Error('Purchase order line changed while receiving; please retry');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const itemId = line.itemId;
+      const variantId = line.variantId ?? null;
+
+      if (!itemId) {
+        const error: any = new Error('Receipt SKU is not mapped to a company item');
+        error.statusCode = 400;
+        throw error;
+      }
+
+      let actor = await tx.staffUser.findUnique({ where: { id: authenticatedActorId } });
+      if (!actor) {
+        const authUser = await tx.user.findUnique({
+          where: { id: authenticatedActorId },
+          select: { email: true },
+        });
+        if (authUser) {
+          actor = await tx.staffUser.findUnique({ where: { email: authUser.email } });
+        }
+      }
+      if (!actor) {
+        const error: any = new Error('Authenticated actor is not an auditable staff user');
+        error.statusCode = 403;
+        throw error;
+      }
+
+      const movement = await tx.movement.create({
+        data: {
+          companyId,
+          siteId: po.siteId,
+          itemId,
+          variantId: variantId ?? null,
+          quantity: incomingQty,
+          movementType: 'RECEIPT',
+          reason: req.body?.reason ? String(req.body.reason).trim() : `Receipt for PO ${po.poNumber}`,
+          actorId: actor.id,
+          ...(scopedIdempotencyKey ? { idempotencyKey: scopedIdempotencyKey } : {}),
+        },
+      });
+
+      const nextLineReceivedQty = line.receivedQty + incomingQty;
+      const nextLines = po.lines.map((candidate: any) =>
+        candidate.id === line.id
+          ? { ...candidate, receivedQty: nextLineReceivedQty }
+          : candidate,
+      );
+      const nextStatus =
+        nextLines.every((candidate: any) => candidate.receivedQty >= candidate.orderedQty)
+          ? 'RECEIVED'
+          : nextLines.some((candidate: any) => candidate.receivedQty > 0)
+            ? 'PARTIALLY_RECEIVED'
+            : 'OPEN';
+      await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: { status: nextStatus },
+      });
+
+      return {
+        movement,
+        line: { ...line, receivedQty: nextLineReceivedQty },
+        status: nextStatus,
+        openQty: line.orderedQty - nextLineReceivedQty,
+        idempotentReplay: false,
+      };
+    });
+
+    if ('error' in result) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to(companyId).emit('stock:updated', {
+        itemId: result.movement.itemId,
+        siteId: result.movement.siteId,
+        quantity: result.movement.quantity,
+        movementType: result.movement.movementType,
+        createdAt: result.movement.createdAt,
+      });
+    }
+
+    return res.status(200).json({
+      status: 200,
+      openQty: result.openQty,
+      line: result.line,
+      movement: result.movement,
+    });
+  } catch (error: any) {
+    const statusCode = error?.statusCode;
+    if (statusCode) {
+      return res.status(statusCode).json({ error: error.message });
+    }
+    throw error;
+  }
+}
+
 export default router;
