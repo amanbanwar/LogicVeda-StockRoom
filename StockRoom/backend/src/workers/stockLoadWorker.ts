@@ -188,6 +188,11 @@ export const stockLoadWorker = new Worker<StockLoadJobData>(
 
     console.log(`[StockLoadWorker] Job ${job.id} opened "${sheetName}" — total data rows: ${rows.length}`);
 
+    await (prisma as any).importBatch.update({
+      where: { id: batchId },
+      data: { totalRows: rows.length, processedRows: 0, loadedRows: 0, skippedRows: 0, failedRows: 0, errorMessage: null },
+    });
+
     // Preload company sites into memory map (S1..S5, OUT, GDN)
     const sites = await prisma.site.findMany({ where: { companyId } });
     const siteMap = new Map(sites.map((s) => [s.code.toUpperCase(), s]));
@@ -260,15 +265,18 @@ export const stockLoadWorker = new Worker<StockLoadJobData>(
         },
       });
 
-      // Write idempotent OPENING movements per site so running twice never doubles stock
-      for (const siteCode of SITE_COLUMNS) {
+      const status = cleaned.notes.length > 0 ? 'LOADED_WITH_CORRECTION' : 'LOADED_AS_IS';
+      if (status === 'LOADED_WITH_CORRECTION') correctedCount++;
+      else loadedCount++;
+
+      // Write idempotent OPENING movements per site + row log in parallel
+      const movementWrites = SITE_COLUMNS.map((siteCode) => {
         const site = siteMap.get(siteCode);
         const qty = cleaned.siteQuantities[siteCode];
-        if (!site || qty <= 0) continue;
+        if (!site || qty <= 0) return null;
 
         const importKey = `LOAD:${batchId}:ROW:${rowNumber}:SITE:${siteCode}`;
-
-        await (prisma as any).movement.upsert({
+        return (prisma as any).movement.upsert({
           where: { importKey },
           update: {}, // Already loaded on an earlier run — do nothing
           create: {
@@ -283,32 +291,45 @@ export const stockLoadWorker = new Worker<StockLoadJobData>(
             importKey,
           },
         });
+      }).filter((op): op is Promise<unknown> => op !== null);
+
+      await Promise.all([
+        ...movementWrites,
+        (prisma as any).importRowLog.upsert({
+          where: { batchId_rowNumber: { batchId, rowNumber } },
+          update: {
+            itemCode: cleaned.styleCode,
+            colour: cleaned.colour,
+            size: cleaned.size,
+            status,
+            notes: cleaned.notes.join('; ') || 'Loaded cleanly',
+            errorMessage: null,
+          },
+          create: {
+            batchId,
+            rowNumber,
+            itemCode: cleaned.styleCode,
+            colour: cleaned.colour,
+            size: cleaned.size,
+            status,
+            notes: cleaned.notes.join('; ') || 'Loaded cleanly',
+          },
+        }),
+      ]);
+
+      // Update live batch progress every 10 rows (and at the end below)
+      if (rowNumber % 10 === 0) {
+        const processed = loadedCount + correctedCount + skippedCount;
+        await (prisma as any).importBatch.update({
+          where: { id: batchId },
+          data: {
+            processedRows: processed,
+            loadedRows: loadedCount + correctedCount,
+            skippedRows: skippedCount,
+          },
+        });
+        console.log(`[StockLoadWorker] Batch ${batchId.slice(0, 8)} progress: ${processed}/${rows.length}`);
       }
-
-      const status = cleaned.notes.length > 0 ? 'LOADED_WITH_CORRECTION' : 'LOADED_AS_IS';
-      if (status === 'LOADED_WITH_CORRECTION') correctedCount++;
-      else loadedCount++;
-
-      await (prisma as any).importRowLog.upsert({
-        where: { batchId_rowNumber: { batchId, rowNumber } },
-        update: {
-          itemCode: cleaned.styleCode,
-          colour: cleaned.colour,
-          size: cleaned.size,
-          status,
-          notes: cleaned.notes.join('; ') || 'Loaded cleanly',
-          errorMessage: null,
-        },
-        create: {
-          batchId,
-          rowNumber,
-          itemCode: cleaned.styleCode,
-          colour: cleaned.colour,
-          size: cleaned.size,
-          status,
-          notes: cleaned.notes.join('; ') || 'Loaded cleanly',
-        },
-      });
     }
 
     await (prisma as any).importBatch.update({
@@ -327,3 +348,19 @@ export const stockLoadWorker = new Worker<StockLoadJobData>(
   },
   { connection: redisConnection }
 );
+
+stockLoadWorker.on('failed', async (job, err) => {
+  console.error(`[StockLoadWorker] Job ${job?.id ?? 'unknown'} failed:`, err);
+  if (!job?.data?.batchId) return;
+  try {
+    await (prisma as any).importBatch.update({
+      where: { id: job.data.batchId },
+      data: {
+        status: 'FAILED',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      },
+    });
+  } catch (updateErr) {
+    console.error('[StockLoadWorker] Failed to mark batch as FAILED:', updateErr);
+  }
+});

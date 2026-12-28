@@ -10,6 +10,7 @@
     "test:transfers": "tsx src/tests/transfers.test.ts",
     "test:counts": "tsx src/tests/counts.test.ts",
     "test:isolation": "tsx src/tests/company-isolation.test.ts",
+    "test:parallel": "tsx src/tests/parallel-movements.test.ts",
     "postinstall": "prisma skills sync || exit 0"
   },
   "dependencies": {

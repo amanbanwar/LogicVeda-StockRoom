@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   ArrowRight,
@@ -256,6 +256,15 @@ function App() {
   const [toast, setToast] = useState('');
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [movementSiteId, setMovementSiteId] = useState('');
+  const [movementVariantId, setMovementVariantId] = useState('');
+  const [movementType, setMovementType] = useState('ADJUSTMENT');
+  const [movementQty, setMovementQty] = useState('1');
+  const [movementReason, setMovementReason] = useState('');
+  const [movementStatus, setMovementStatus] = useState('');
+  const [movementError, setMovementError] = useState('');
+  const [postingMovement, setPostingMovement] = useState(false);
+  const selectedStockIdRef = useRef<string | null>(null);
 
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -324,16 +333,27 @@ function App() {
     }
   }, [notify]);
 
+  const refreshStock = useCallback(async (productId: string, authToken: string) => {
+    const response = await fetch(
+      `${API_URL}/stock?productId=${encodeURIComponent(productId)}`,
+      { headers: { Authorization: `Bearer ${authToken}` } },
+    );
+    if (!response.ok) return null;
+    const data = (await response.json()) as StockData;
+    setSelectedStock(data);
+    return data;
+  }, []);
+
   const openStock = useCallback(async (productId: string) => {
     const product = products.find((entry) => entry.id === productId) || demoProducts[0];
+    setMovementStatus('');
+    setMovementError('');
     if (token && !productId.startsWith('demo-')) {
       try {
-        const response = await fetch(
-          `${API_URL}/stock?productId=${encodeURIComponent(productId)}`,
-          { headers: { Authorization: `Bearer ${token}` } },
-        );
-        if (response.ok) {
-          setSelectedStock((await response.json()) as StockData);
+        const data = await refreshStock(productId, token);
+        if (data) {
+          setMovementSiteId(data.sites[0]?.id ?? '');
+          setMovementVariantId(data.variants[0]?.id ?? '');
           return;
         }
       } catch {
@@ -353,7 +373,11 @@ function App() {
         })),
       ),
     });
-  }, [notify, products, token]);
+  }, [notify, products, refreshStock, token]);
+
+  useEffect(() => {
+    selectedStockIdRef.current = selectedStock?.style.id ?? null;
+  }, [selectedStock]);
 
   useEffect(() => {
     if (!token) return;
@@ -364,16 +388,69 @@ function App() {
     socket.on('connect', () => setLive(true));
     socket.on('disconnect', () => setLive(false));
     socket.on('connect_error', () => setLive(false));
-    socket.on('stock:updated', () => {
+    socket.on('stock:updated', (payload?: { itemId?: string }) => {
       setLive(true);
       notify('Stock just updated across your stores.');
       void loadProducts(token);
+      const openProductId = selectedStockIdRef.current;
+      if (
+        openProductId &&
+        !openProductId.startsWith('demo-') &&
+        (!payload?.itemId || payload.itemId === openProductId)
+      ) {
+        void refreshStock(openProductId, token);
+      }
     });
     return () => {
       window.clearTimeout(timer);
       socket.disconnect();
     };
-  }, [loadProducts, notify, token]);
+  }, [loadProducts, notify, refreshStock, token]);
+
+  const handlePostMovement = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token || !selectedStock || selectedStock.style.id.startsWith('demo-')) return;
+    const quantity = Number(movementQty);
+    if (!movementSiteId) {
+      setMovementError('Select a store/site.');
+      return;
+    }
+    if (!Number.isInteger(quantity) || quantity === 0) {
+      setMovementError('Enter a non-zero whole number for quantity (e.g. 5 or -2).');
+      return;
+    }
+    setPostingMovement(true);
+    setMovementError('');
+    setMovementStatus('');
+    try {
+      const response = await fetch(`${API_URL}/movements`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          siteId: movementSiteId,
+          itemId: selectedStock.style.id,
+          variantId: movementVariantId || undefined,
+          quantity,
+          movementType,
+          reason: movementReason.trim() || undefined,
+        }),
+      });
+      const result = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(result.error || 'Could not post movement.');
+      }
+      setMovementStatus(`Posted ${quantity > 0 ? `+${quantity}` : quantity} (${movementType}).`);
+      setMovementReason('');
+      await refreshStock(selectedStock.style.id, token);
+    } catch (error) {
+      setMovementError(error instanceof Error ? error.message : 'Could not post movement.');
+    } finally {
+      setPostingMovement(false);
+    }
+  };
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -756,6 +833,7 @@ function App() {
               <div><span className="eyebrow">STYLE · {selectedStock.style.styleCode}</span><h2 id="stock-title">{selectedStock.style.name}</h2><p>{selectedStock.style.category} · {formatPrice(selectedStock.style.mrp)}</p></div>
               <button className="dialog-close" onClick={() => setSelectedStock(null)} type="button" aria-label="Close stock details"><X size={20} /></button>
             </div>
+            <div className="stock-dialog-body">
             <div className="stock-table-wrap">
               <table className="stock-table"><thead><tr><th>Store</th>{Array.from(new Set(selectedStock.variants.map((variant) => variant.size))).map((size) => <th key={size}>{size}</th>)}</tr></thead>
                 <tbody>{selectedStock.sites.map((site) => <tr key={site.id}><td><b>{site.code}</b><span>{site.name}</span></td>{Array.from(new Set(selectedStock.variants.map((variant) => variant.size))).map((size) => {
@@ -765,7 +843,84 @@ function App() {
                 })}</tr>)}</tbody>
               </table>
             </div>
+            {token && !selectedStock.style.id.startsWith('demo-') && user && ['ADMIN', 'GODOWN_INCHARGE', 'STORE_MANAGER', 'STORE_STAFF'].includes(user.role) && (
+              <form className="movement-form" onSubmit={handlePostMovement}>
+                <div className="movement-form-head">
+                  <strong>Edit stock (Post movement)</strong>
+                  <span>Saves to ledger &amp; updates all open tabs live</span>
+                </div>
+                <div className="movement-form-grid">
+                  <label>
+                    Store
+                    <select
+                      value={movementSiteId}
+                      onChange={(event) => setMovementSiteId(event.target.value)}
+                      required
+                    >
+                      {selectedStock.sites.map((site) => (
+                        <option key={site.id} value={site.id}>
+                          {site.code} · {site.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Variant
+                    <select
+                      value={movementVariantId}
+                      onChange={(event) => setMovementVariantId(event.target.value)}
+                    >
+                      {selectedStock.variants.map((variant) => (
+                        <option key={variant.id} value={variant.id}>
+                          {variant.colour} · {variant.size}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Type
+                    <select
+                      value={movementType}
+                      onChange={(event) => setMovementType(event.target.value)}
+                    >
+                      {['ADJUSTMENT', 'RECEIPT', 'SALE', 'OPENING', 'TRANSFER_IN', 'TRANSFER_OUT'].map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Qty
+                    <input
+                      type="number"
+                      step={1}
+                      value={movementQty}
+                      onChange={(event) => setMovementQty(event.target.value)}
+                      placeholder="e.g. 5 or -2"
+                      required
+                    />
+                  </label>
+                  <label className="movement-reason">
+                    Reason
+                    <input
+                      type="text"
+                      value={movementReason}
+                      onChange={(event) => setMovementReason(event.target.value)}
+                      placeholder="Optional note"
+                    />
+                  </label>
+                  <button className="button-primary movement-submit" disabled={postingMovement} type="submit">
+                    {postingMovement ? 'Saving…' : 'Save movement'}
+                  </button>
+                </div>
+                {movementError && <p className="movement-feedback error" role="alert">{movementError}</p>}
+                {movementStatus && <p className="movement-feedback success" role="status">{movementStatus}</p>}
+              </form>
+            )}
+            {token && !selectedStock.style.id.startsWith('demo-') && user && !['ADMIN', 'GODOWN_INCHARGE', 'STORE_MANAGER', 'STORE_STAFF'].includes(user.role) && (
+              <p className="stock-signin-note">Read-only access for role {user.role}.</p>
+            )}
             {!token && <p className="stock-signin-note">Sample availability shown. <button onClick={() => { setSelectedStock(null); setShowLogin(true); }} type="button">Sign in to see live stock</button></p>}
+            </div>
           </section>
         </div>
       )}
