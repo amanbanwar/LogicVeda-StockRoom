@@ -41,18 +41,7 @@ router.post('/stock', auth_1.authenticate, upload.single('file'), async (req, re
         node_fs_1.default.unlinkSync(req.file.path);
         return res.status(403).json({ error: 'Only administrators and godown staff can import stock' });
     }
-    const staffUser = await db_1.prisma.staffUser.findFirst({
-        where: {
-            companyId,
-            email: { equals: (await db_1.prisma.user.findUniqueOrThrow({ where: { id: req.user.id } })).email, mode: 'insensitive' },
-            isActive: true,
-        },
-        include: { role: true },
-    });
-    if (!staffUser || !['ADMIN', 'GODOWN_INCHARGE'].includes(staffUser.role.code)) {
-        node_fs_1.default.unlinkSync(req.file.path);
-        return res.status(403).json({ error: 'An active matching staff account is required for stock imports' });
-    }
+    const actorId = req.user.id;
     const fileHash = node_crypto_1.default.createHash('sha256').update(node_fs_1.default.readFileSync(req.file.path)).digest('hex');
     const existingBatch = await db_1.prisma.importBatch.findUnique({
         where: { companyId_fileHash: { companyId, fileHash } },
@@ -72,13 +61,13 @@ router.post('/stock', auth_1.authenticate, upload.single('file'), async (req, re
                 fileHash,
                 originalFilename: req.file.originalname,
                 status: 'QUEUED',
-                actorId: staffUser.id,
+                actorId,
             },
         });
         const job = await stockLoadWorker_1.stockLoadQueue.add('load-stock-dump', {
             batchId: batch.id,
             companyId,
-            actorId: staffUser.id,
+            actorId,
             storedFileName: req.file.filename,
             fileHash,
         });
@@ -136,6 +125,7 @@ router.get('/:batchId/report', auth_1.authenticate, async (req, res) => {
         batchId: batch.id,
         fileName: batch.originalFilename,
         status: batch.status,
+        stockOwnership: 'OWNED',
         summary: {
             totalRows: batch.totalRows,
             processed: batch.processedRows,

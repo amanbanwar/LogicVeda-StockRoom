@@ -134,6 +134,7 @@ router.get('/:batchId/report', authenticate, async (req: AuthRequest, res) => {
     batchId: batch.id,
     fileName: batch.originalFilename,
     status: batch.status,
+    stockOwnership: 'OWNED',
     summary: {
       totalRows: batch.totalRows,
       processed: batch.processedRows,

@@ -68,6 +68,18 @@ interface User {
   company: string;
 }
 
+interface DueBackRow {
+  supplierName: string;
+  itemCode: string;
+  itemName: string;
+  variantCode: string | null;
+  dueBackDate: string;
+  receivedQty: number;
+  soldQty: number;
+  returnedQty: number;
+  dueBackQty: number;
+}
+
 interface LoginResponse {
   token: string;
   user: User;
@@ -256,6 +268,10 @@ function App() {
   const [toast, setToast] = useState('');
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showDueBack, setShowDueBack] = useState(false);
+  const [dueBackRows, setDueBackRows] = useState<DueBackRow[]>([]);
+  const [dueBackLoading, setDueBackLoading] = useState(false);
+  const [dueBackError, setDueBackError] = useState('');
 
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -428,6 +444,7 @@ function App() {
         error?: string;
         duplicate?: boolean;
       };
+
       if (!response.ok) throw new Error(result.error || 'Upload failed.');
       setUploadStatus(
         result.duplicate
@@ -437,6 +454,25 @@ function App() {
       notify('Your stock import is in progress.');
     } catch (error) {
       setUploadStatus(error instanceof Error ? error.message : 'Upload failed.');
+    }
+  };
+
+  const loadDueBack = async () => {
+    if (!token) return;
+    setShowDueBack(true);
+    setDueBackLoading(true);
+    setDueBackError('');
+    try {
+      const response = await fetch(`${API_URL}/sale-or-return/due-back`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const result = await response.json() as { rows?: DueBackRow[]; error?: string };
+      if (!response.ok) throw new Error(result.error || 'Unable to load due-back list.');
+      setDueBackRows(result.rows ?? []);
+    } catch (error) {
+      setDueBackError(error instanceof Error ? error.message : 'Unable to load due-back list.');
+    } finally {
+      setDueBackLoading(false);
     }
   };
 
@@ -722,7 +758,7 @@ function App() {
 
       {showLogin && (
         <div className="overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowLogin(false); }} role="presentation">
-          <section aria-labelledby="login-title" aria-modal="true" className="login-dialog" role="dialog">
+          <section aria-labelledby="login-title" aria-modal="true" className={showDueBack ? 'login-dialog due-back-dialog' : 'login-dialog'} role="dialog">
             <button className="dialog-close" onClick={() => setShowLogin(false)} type="button" aria-label="Close sign in"><X size={20} /></button>
             {user ? (
               <>
@@ -731,6 +767,35 @@ function App() {
                 <p>You're signed in to {user.company}. {live ? 'Live stock updates are on.' : 'Connecting to live updates…'}</p>
                 {uploadStatus && <p className="upload-status">{uploadStatus}</p>}
                 <label className="upload-button"><PackageCheck size={17} /> Import stock spreadsheet<input accept=".xlsx" onChange={handleUpload} type="file" /></label>
+                <button className="due-back-button" onClick={loadDueBack} type="button">View sale-or-return due-back list</button>
+                {showDueBack && (
+                  <div className="due-back-panel">
+                    {dueBackLoading && <p>Loading due-back list…</p>}
+                    {dueBackError && <p className="login-error" role="alert">{dueBackError}</p>}
+                    {!dueBackLoading && !dueBackError && (
+                      <div className="due-back-table-wrap">
+                        <table className="due-back-table">
+                          <thead><tr><th>Supplier</th><th>Item</th><th>Variant</th><th>Due date</th><th>Received</th><th>Sold</th><th>Returned</th><th>Due back</th></tr></thead>
+                          <tbody>
+                            {dueBackRows.map((row) => (
+                              <tr key={`${row.supplierName}-${row.itemCode}-${row.variantCode ?? ''}-${row.dueBackDate}`}>
+                                <td>{row.supplierName}</td>
+                                <td>{row.itemCode} · {row.itemName}</td>
+                                <td>{row.variantCode ?? '—'}</td>
+                                <td>{row.dueBackDate}</td>
+                                <td>{row.receivedQty}</td>
+                                <td>{row.soldQty}</td>
+                                <td>{row.returnedQty}</td>
+                                <td><strong>{row.dueBackQty}</strong></td>
+                              </tr>
+                            ))}
+                            {dueBackRows.length === 0 && <tr><td colSpan={8}>No sale-or-return stock is currently due back.</td></tr>}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <button className="signout-button" onClick={() => { signOut(); setShowLogin(false); }} type="button">Sign out</button>
               </>
             ) : (

@@ -236,6 +236,13 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .upload-status { margin-top: 16px !important; padding: 10px; border-radius: 5px; color: #6736a5 !important; background: #f5efff; }
 .upload-button { min-height: 42px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 6px; color: #fff; background: var(--pink); cursor: pointer; font-size: 11px; font-weight: 700; }
 .signout-button { margin-top: 15px; padding: 9px 0; border: 0; color: #7a7281; background: transparent; cursor: pointer; font-size: 10px; }
+.due-back-button { width: 100%; margin-top: 10px; padding: 10px 12px; border: 1px solid #d8cfe1; border-radius: 6px; color: #5f3da3; background: #f7f3ff; cursor: pointer; font-size: 11px; font-weight: 700; }
+.due-back-dialog { width: min(900px, 100%); }
+.due-back-panel { margin-top: 14px; }
+.due-back-table-wrap { max-height: 320px; overflow: auto; border: 1px solid #e9e3ec; border-radius: 7px; }
+.due-back-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+.due-back-table th, .due-back-table td { padding: 8px; border-bottom: 1px solid #eeeaf1; text-align: left; white-space: nowrap; }
+.due-back-table th { position: sticky; top: 0; color: #605967; background: #faf8fb; }
 .stock-dialog { width: min(850px, 100%); max-height: 85vh; padding: 0; overflow: hidden; }
 .stock-dialog-head { padding: 24px 28px; display: flex; justify-content: space-between; position: relative; color: #fff; background: linear-gradient(110deg, #684fbb, #df4a91); }
 .stock-dialog-head .eyebrow { color: #fce2ef; font-size: 8px; }

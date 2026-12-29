@@ -6,8 +6,38 @@ import { prisma } from '../db';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const DEFAULT_DUE_BACK_DATE = new Date('2027-02-15T00:00:00Z');
 
 const TRACKED_SITES = ['S1', 'S2', 'S3', 'S4', 'S5', 'OUT', 'GDN'] as const;
+
+function parseStockOwnership(value: unknown): 'OWNED' | 'SALE_OR_RETURN' {
+  const normalized = String(value ?? 'OWNED').trim().toUpperCase();
+  if (normalized === 'OWNED' || normalized === 'SALE_OR_RETURN') return normalized;
+  throw new Error('stockOwnership must be OWNED or SALE_OR_RETURN');
+}
+
+function parseDueBackDate(value: unknown): Date | null {
+  if (!value) return null;
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) throw new Error('dueBackDate must be a valid date');
+  return date;
+}
+
+function validateSaleOrReturnFields(
+  stockOwnership: 'OWNED' | 'SALE_OR_RETURN',
+  supplierName: unknown,
+  dueBackDate: Date | null,
+) {
+  if (stockOwnership !== 'SALE_OR_RETURN') {
+    return { supplierName: null, dueBackDate: null };
+  }
+  const supplier = typeof supplierName === 'string' ? supplierName.trim() : '';
+  if (!supplier) throw new Error('supplierName is required for SALE_OR_RETURN stock');
+  return {
+    supplierName: supplier,
+    dueBackDate: dueBackDate ?? DEFAULT_DUE_BACK_DATE,
+  };
+}
 
 router.post('/auth/login', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -53,6 +83,10 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
   const q = String(req.query.q ?? '').trim().toLowerCase();
   const category = String(req.query.category ?? '').trim().toUpperCase();
   const tab = String(req.query.tab ?? 'all').trim().toLowerCase();
+  const ownershipQuery = String(req.query.stockOwnership ?? 'OWNED').trim().toUpperCase();
+  if (!['OWNED', 'SALE_OR_RETURN', 'ALL'].includes(ownershipQuery)) {
+    return res.status(400).json({ error: 'stockOwnership must be OWNED, SALE_OR_RETURN, or ALL' });
+  }
 
   const [items, movementSums] = await Promise.all([
     (prisma as any).item.findMany({
@@ -65,8 +99,11 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
       take: 100,
     }),
     (prisma as any).movement.groupBy({
-      by: ['itemId', 'siteId'],
-      where: { companyId },
+      by: ['itemId', 'siteId', 'stockOwnership'],
+      where: {
+        companyId,
+        ...(ownershipQuery === 'ALL' ? {} : { stockOwnership: ownershipQuery }),
+      },
       _sum: { quantity: true },
     }),
   ]);
@@ -81,14 +118,17 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
 
   // Aggregate movement sums into { [itemId]: { S1: number, ..., total: number } }
   const stockByItem = new Map<string, Record<string, number>>();
+  const saleOrReturnStockByItem = new Map<string, Record<string, number>>();
   for (const row of movementSums as Array<{
     itemId: string;
     siteId: string;
+    stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
     _sum: { quantity: number | null };
   }>) {
     const code = siteIdToCode.get(row.siteId);
     if (!code) continue;
-    const current: Record<string, number> = stockByItem.get(row.itemId) ?? {
+    const target = row.stockOwnership === 'SALE_OR_RETURN' ? saleOrReturnStockByItem : stockByItem;
+    const current: Record<string, number> = target.get(row.itemId) ?? {
       S1: 0,
       S2: 0,
       S3: 0,
@@ -101,7 +141,7 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
     const qty = row._sum.quantity ?? 0;
     current[code] = (current[code] ?? 0) + qty;
     current.total += qty;
-    stockByItem.set(row.itemId, current);
+    target.set(row.itemId, current);
   }
 
   interface CatalogItem {
@@ -130,7 +170,7 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
   }
 
   let products: CatalogProduct[] = (items as CatalogItem[]).map((item: CatalogItem) => {
-    const siteBreakdown = stockByItem.get(item.id) ?? {
+    const ownedBreakdown = stockByItem.get(item.id) ?? {
       S1: 0,
       S2: 0,
       S3: 0,
@@ -140,6 +180,13 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
       GDN: 0,
       total: 0,
     };
+    const saleOrReturnBreakdown = saleOrReturnStockByItem.get(item.id) ?? {
+      S1: 0, S2: 0, S3: 0, S4: 0, S5: 0, OUT: 0, GDN: 0, total: 0,
+    };
+    const siteBreakdown =
+      ownershipQuery === 'SALE_OR_RETURN'
+        ? saleOrReturnBreakdown
+        : ownedBreakdown;
 
     const sizes = Array.from(new Set(item.variants.map((variant: { size: string | null }) => variant.size))).filter(
       (size): size is string => Boolean(size),
@@ -159,6 +206,8 @@ router.get('/catalog/products', authenticate, async (req: AuthRequest, res) => {
       colours,
       sizes,
       siteBreakdown,
+      ownedStock: ownedBreakdown,
+      saleOrReturnStock: saleOrReturnBreakdown,
       totalStock: siteBreakdown.total,
     };
   });
@@ -192,6 +241,10 @@ router.get('/stock', authenticate, async (req: AuthRequest, res) => {
   }
 
   const companyId = req.user!.companyId;
+  const ownershipQuery = String(req.query.stockOwnership ?? 'OWNED').trim().toUpperCase();
+  if (!['OWNED', 'SALE_OR_RETURN', 'ALL'].includes(ownershipQuery)) {
+    return res.status(400).json({ error: 'stockOwnership must be OWNED, SALE_OR_RETURN, or ALL' });
+  }
   const item = await (prisma as any).item.findFirst({
     where: { id: productId, companyId },
     include: { variants: true },
@@ -207,14 +260,23 @@ router.get('/stock', authenticate, async (req: AuthRequest, res) => {
       orderBy: { code: 'asc' },
     }),
     (prisma as any).movement.groupBy({
-      by: ['siteId', 'variantId'],
-      where: { companyId, itemId: item.id },
+      by: ['siteId', 'variantId', 'stockOwnership'],
+      where: {
+        companyId,
+        itemId: item.id,
+        ...(ownershipQuery === 'ALL' ? {} : { stockOwnership: ownershipQuery }),
+      },
       _sum: { quantity: true },
     }),
   ]);
-  const quantities = new Map(
-    movementSums.map((movement: { siteId: string; variantId: string | null; _sum: { quantity: number | null } }) => [
-      `${movement.siteId}:${movement.variantId ?? ''}`,
+  const quantities = new Map<string, number>(
+    movementSums.map((movement: {
+      siteId: string;
+      variantId: string | null;
+      stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
+      _sum: { quantity: number | null };
+    }): [string, number] => [
+      `${movement.siteId}:${movement.variantId ?? ''}:${movement.stockOwnership}`,
       movement._sum.quantity ?? 0,
     ]),
   );
@@ -247,28 +309,195 @@ router.get('/stock', authenticate, async (req: AuthRequest, res) => {
       sites.map((site: { id: string }) => ({
         siteId: site.id,
         skuId: variant.id,
-        onHand: quantities.get(`${site.id}:${variant.id}`) ?? 0,
+        onHand:
+          ownershipQuery === 'ALL'
+            ? (quantities.get(`${site.id}:${variant.id}:OWNED`) ?? 0)
+              + (quantities.get(`${site.id}:${variant.id}:SALE_OR_RETURN`) ?? 0)
+            : quantities.get(`${site.id}:${variant.id}:${ownershipQuery}`) ?? 0,
         held: 0,
-        available: quantities.get(`${site.id}:${variant.id}`) ?? 0,
+        available:
+          ownershipQuery === 'ALL'
+            ? (quantities.get(`${site.id}:${variant.id}:OWNED`) ?? 0)
+              + (quantities.get(`${site.id}:${variant.id}:SALE_OR_RETURN`) ?? 0)
+            : quantities.get(`${site.id}:${variant.id}:${ownershipQuery}`) ?? 0,
+        ownedAvailable: quantities.get(`${site.id}:${variant.id}:OWNED`) ?? 0,
+        saleOrReturnAvailable: quantities.get(`${site.id}:${variant.id}:SALE_OR_RETURN`) ?? 0,
       })),
     ),
   });
+});
+
+router.get('/sale-or-return/due-back', authenticate, async (req: AuthRequest, res) => {
+  const companyId = req.user!.companyId;
+  const movements = await (prisma as any).movement.findMany({
+    where: {
+      companyId,
+      stockOwnership: 'SALE_OR_RETURN',
+      supplierName: { not: null },
+      dueBackDate: { not: null },
+    },
+    select: {
+      itemId: true,
+      variantId: true,
+      quantity: true,
+      movementType: true,
+      supplierName: true,
+      dueBackDate: true,
+      item: { select: { itemCode: true, name: true } },
+      variant: { select: { variantCode: true } },
+    },
+  });
+
+  const grouped = new Map<string, any>();
+  for (const movement of movements) {
+    const date = new Date(movement.dueBackDate).toISOString().slice(0, 10);
+    const key = `${movement.supplierName}|${movement.itemId}|${movement.variantId ?? ''}|${date}`;
+    const current = grouped.get(key) ?? {
+      supplierName: movement.supplierName,
+      itemId: movement.itemId,
+      itemCode: movement.item.itemCode,
+      itemName: movement.item.name,
+      variantId: movement.variantId,
+      variantCode: movement.variant?.variantCode ?? null,
+      dueBackDate: date,
+      receivedQty: 0,
+      soldQty: 0,
+      returnedQty: 0,
+    };
+    if (movement.quantity > 0) current.receivedQty += movement.quantity;
+    if (movement.quantity < 0 && movement.movementType === 'SALE') current.soldQty += Math.abs(movement.quantity);
+    if (movement.quantity < 0 && movement.movementType === 'RETURN_TO_SUPPLIER') {
+      current.returnedQty += Math.abs(movement.quantity);
+    }
+    grouped.set(key, current);
+  }
+
+  const rows = Array.from(grouped.values())
+    .map((row: any) => ({ ...row, dueBackQty: row.receivedQty - row.soldQty - row.returnedQty }))
+    .filter((row: any) => row.dueBackQty > 0)
+    .sort((a: any, b: any) =>
+      a.supplierName.localeCompare(b.supplierName)
+      || a.dueBackDate.localeCompare(b.dueBackDate)
+      || a.itemCode.localeCompare(b.itemCode),
+    );
+  return res.json({ rows });
+});
+
+router.get('/sale-or-return/due-back.csv', authenticate, async (req: AuthRequest, res) => {
+  const companyId = req.user!.companyId;
+  const movements = await (prisma as any).movement.findMany({
+    where: {
+      companyId,
+      stockOwnership: 'SALE_OR_RETURN',
+      supplierName: { not: null },
+      dueBackDate: { not: null },
+    },
+    select: {
+      itemId: true,
+      variantId: true,
+      quantity: true,
+      movementType: true,
+      supplierName: true,
+      dueBackDate: true,
+      item: { select: { itemCode: true, name: true } },
+      variant: { select: { variantCode: true } },
+    },
+  });
+  const grouped = new Map<string, any>();
+  for (const movement of movements) {
+    const date = new Date(movement.dueBackDate).toISOString().slice(0, 10);
+    const key = `${movement.supplierName}|${movement.itemId}|${movement.variantId ?? ''}|${date}`;
+    const current = grouped.get(key) ?? {
+      supplierName: movement.supplierName,
+      itemCode: movement.item.itemCode,
+      itemName: movement.item.name,
+      variantCode: movement.variant?.variantCode ?? '',
+      dueBackDate: date,
+      receivedQty: 0,
+      soldQty: 0,
+      returnedQty: 0,
+    };
+    if (movement.quantity > 0) current.receivedQty += movement.quantity;
+    if (movement.quantity < 0 && movement.movementType === 'SALE') current.soldQty += Math.abs(movement.quantity);
+    if (movement.quantity < 0 && movement.movementType === 'RETURN_TO_SUPPLIER') {
+      current.returnedQty += Math.abs(movement.quantity);
+    }
+    grouped.set(key, current);
+  }
+  const rows = Array.from(grouped.values())
+    .map((row: any) => ({ ...row, dueBackQty: row.receivedQty - row.soldQty - row.returnedQty }))
+    .filter((row: any) => row.dueBackQty > 0);
+  const csv = [
+    'Supplier,Item Code,Item Name,Variant Code,Due Back Date,Received,Sold,Returned,Due Back',
+    ...rows.map((row: any) =>
+      [row.supplierName, row.itemCode, row.itemName, row.variantCode, row.dueBackDate,
+        row.receivedQty, row.soldQty, row.returnedQty, row.dueBackQty]
+        .map((value: any) => `"${String(value ?? '').replace(/"/g, '""')}"`).join(','),
+    ),
+  ].join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="sale-or-return-due-back.csv"');
+  return res.send(csv);
 });
 
 // POST /api/v1/movements — Append-only movement creation (no PUT/PATCH/DELETE allowed)
 router.post('/movements', authenticate, async (req: AuthRequest, res) => {
   const companyId = req.user!.companyId;
   const actorId = req.user!.id;
-  const { siteId, itemId, variantId, quantity, movementType, reason } = req.body ?? {};
+  const { siteId, itemId, variantId, quantity, movementType, reason, supplierName } = req.body ?? {};
 
   if (!siteId || !itemId || typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity === 0) {
     return res.status(400).json({ error: 'siteId, itemId, and non-zero integer quantity are required' });
   }
 
-  const allowedTypes = ['OPENING', 'RECEIPT', 'SALE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT'];
+  const allowedTypes = ['OPENING', 'RECEIPT', 'SALE', 'RETURN_TO_SUPPLIER', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUSTMENT'];
   const normalizedType = String(movementType ?? 'ADJUSTMENT').toUpperCase();
   if (!allowedTypes.includes(normalizedType)) {
     return res.status(400).json({ error: `Invalid movementType. Allowed: ${allowedTypes.join(', ')}` });
+  }
+
+  let stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
+  let dueBackDate: Date | null;
+  let supplier: string | null;
+  try {
+    stockOwnership = parseStockOwnership(req.body?.stockOwnership);
+    dueBackDate = parseDueBackDate(req.body?.dueBackDate);
+    const validated = validateSaleOrReturnFields(stockOwnership, supplierName, dueBackDate);
+    supplier = validated.supplierName;
+    dueBackDate = validated.dueBackDate;
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
+  }
+
+  if (
+    stockOwnership === 'SALE_OR_RETURN'
+    && ['SALE', 'RETURN_TO_SUPPLIER'].includes(normalizedType)
+    && quantity >= 0
+  ) {
+    return res.status(400).json({ error: 'SALE and RETURN_TO_SUPPLIER quantities must be negative' });
+  }
+
+  if (
+    stockOwnership === 'SALE_OR_RETURN'
+    && ['SALE', 'RETURN_TO_SUPPLIER'].includes(normalizedType)
+  ) {
+    const available = await (prisma as any).movement.aggregate({
+      where: {
+        companyId,
+        siteId,
+        itemId,
+        ...(variantId ? { variantId } : {}),
+        stockOwnership,
+        supplierName: supplier,
+        dueBackDate,
+      },
+      _sum: { quantity: true },
+    });
+    if ((available._sum.quantity ?? 0) < Math.abs(quantity)) {
+      return res.status(409).json({
+        error: 'Not enough sale-or-return stock for this supplier/date',
+      });
+    }
   }
 
   const movement = await (prisma as any).movement.create({
@@ -279,6 +508,9 @@ router.post('/movements', authenticate, async (req: AuthRequest, res) => {
       variantId: variantId ?? null,
       quantity,
       movementType: normalizedType,
+      stockOwnership,
+      supplierName: supplier,
+      dueBackDate,
       reason: reason ? String(reason).trim() : null,
       actorId,
     },
@@ -291,6 +523,7 @@ router.post('/movements', authenticate, async (req: AuthRequest, res) => {
       siteId: movement.siteId,
       quantity: movement.quantity,
       movementType: movement.movementType,
+      stockOwnership: movement.stockOwnership,
       createdAt: movement.createdAt,
     });
   }
@@ -392,6 +625,7 @@ router.post('/legacy/transfers', authenticate, async (req: AuthRequest, res) => 
     console.error('Transfer create error:', error);
     return res.status(500).json({ error: 'Failed to create transfer' });
   }
+
 });
 
 async function resolveActor(tx: any, actorId: string) {
@@ -550,7 +784,7 @@ async function getStockInTransit(companyId: string, itemId?: string) {
 router.post('/transfers', authenticate, async (req: AuthRequest, res) => {
   const companyId = req.user!.companyId;
   const actorId = req.user!.id;
-  const { fromSiteId, toSiteId, itemId, variantId, quantity, notes } = req.body ?? {};
+  const { fromSiteId, toSiteId, itemId, variantId, quantity, notes, supplierName } = req.body ?? {};
 
   if (!fromSiteId || !toSiteId || !itemId || !Number.isInteger(quantity) || quantity <= 0) {
     return res.status(400).json({
@@ -570,6 +804,39 @@ router.post('/transfers', authenticate, async (req: AuthRequest, res) => {
     return res.status(400).json({ error: 'Transfer sites and item must belong to the company' });
   }
 
+  let stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
+  let dueBackDate: Date | null;
+  let supplier: string | null;
+  try {
+    stockOwnership = parseStockOwnership(req.body?.stockOwnership);
+    dueBackDate = parseDueBackDate(req.body?.dueBackDate);
+    const validated = validateSaleOrReturnFields(stockOwnership, supplierName, dueBackDate);
+    supplier = validated.supplierName;
+    dueBackDate = validated.dueBackDate;
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
+  }
+
+  if (stockOwnership === 'SALE_OR_RETURN') {
+    const available = await (prisma as any).movement.aggregate({
+      where: {
+        companyId,
+        siteId: fromSiteId,
+        itemId,
+        ...(variantId ? { variantId } : {}),
+        stockOwnership,
+        supplierName: supplier,
+        dueBackDate,
+      },
+      _sum: { quantity: true },
+    });
+    if ((available._sum.quantity ?? 0) < quantity) {
+      return res.status(409).json({
+        error: 'Not enough sale-or-return stock at the source site for this supplier/date',
+      });
+    }
+  }
+
   try {
     const transfer = await (prisma as any).transfer.create({
       data: {
@@ -579,6 +846,9 @@ router.post('/transfers', authenticate, async (req: AuthRequest, res) => {
         itemId,
         variantId: variantId ?? null,
         quantity,
+        stockOwnership,
+        supplierName: supplier,
+        dueBackDate,
         status: 'DRAFT',
         notes: notes ? String(notes).trim() : null,
         createdById: actorId,
@@ -636,6 +906,9 @@ router.post('/transfers/:id/dispatch', authenticate, async (req: AuthRequest, re
           variantId: transfer.variantId,
           quantity: -transfer.quantity,
           movementType: 'TRANSFER_OUT',
+          stockOwnership: transfer.stockOwnership,
+          supplierName: transfer.supplierName,
+          dueBackDate: transfer.dueBackDate,
           reason: `Transfer ${transfer.id} dispatched`,
           actorId: actor.id,
           idempotencyKey: `TRF:${transfer.id}:OUT`,
@@ -714,6 +987,9 @@ router.post('/transfers/:id/receive', authenticate, async (req: AuthRequest, res
           variantId: transfer.variantId,
           quantity: transfer.quantity,
           movementType: 'TRANSFER_IN',
+          stockOwnership: transfer.stockOwnership,
+          supplierName: transfer.supplierName,
+          dueBackDate: transfer.dueBackDate,
           reason: `Transfer ${transfer.id} received`,
           actorId: actor.id,
           idempotencyKey: `TRF:${transfer.id}:IN`,
@@ -768,12 +1044,14 @@ async function getSystemQty(
   siteId: string,
   itemId: string,
   variantId?: string | null,
+  stockOwnership: 'OWNED' | 'SALE_OR_RETURN' = 'OWNED',
 ) {
   const agg = await (prisma as any).movement.aggregate({
     where: {
       companyId,
       siteId,
       itemId,
+      stockOwnership,
       ...(variantId ? { variantId } : {}),
     },
     _sum: { quantity: true },
@@ -785,12 +1063,25 @@ async function getSystemQty(
 router.post('/counts', authenticate, async (req: AuthRequest, res) => {
   const companyId = req.user!.companyId;
   const actorId = req.user!.id;
-  const { siteId, itemId, variantId, countedQty, notes } = req.body ?? {};
+  const { siteId, itemId, variantId, countedQty, notes, supplierName } = req.body ?? {};
 
   if (!siteId || !itemId || typeof countedQty !== 'number' || !Number.isInteger(countedQty) || countedQty < 0) {
     return res.status(400).json({
       error: 'siteId, itemId, and non-negative integer countedQty are required',
     });
+  }
+
+  let stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
+  let dueBackDate: Date | null;
+  let supplier: string | null;
+  try {
+    stockOwnership = parseStockOwnership(req.body?.stockOwnership);
+    dueBackDate = parseDueBackDate(req.body?.dueBackDate);
+    const validated = validateSaleOrReturnFields(stockOwnership, supplierName, dueBackDate);
+    supplier = validated.supplierName;
+    dueBackDate = validated.dueBackDate;
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
   }
 
   try {
@@ -810,6 +1101,9 @@ router.post('/counts', authenticate, async (req: AuthRequest, res) => {
           companyId,
           siteId,
           itemId,
+          stockOwnership,
+          supplierName: supplier,
+          dueBackDate,
           ...(variantId ? { variantId } : {}),
         },
         _sum: { quantity: true },
@@ -827,6 +1121,9 @@ router.post('/counts', authenticate, async (req: AuthRequest, res) => {
           countedQty,
           systemQty,
           difference,
+          stockOwnership,
+          supplierName: supplier,
+          dueBackDate,
           status,
           notes: notes ? String(notes).trim() : null,
           countedById: actorId,
@@ -894,6 +1191,9 @@ router.post('/counts/:id/approve', authenticate, async (req: AuthRequest, res) =
           variantId: count.variantId,
           quantity: count.difference,
           movementType: 'ADJUSTMENT',
+          stockOwnership: count.stockOwnership,
+          supplierName: count.supplierName,
+          dueBackDate: count.dueBackDate,
           reason: `Approved stock count ${count.id}`,
           actorId: actor.id,
           idempotencyKey: `CNT:${count.id}:ADJ`,
@@ -956,6 +1256,14 @@ async function receivePurchaseOrder(req: AuthRequest, res: any) {
   const poId = String(req.params.poId ?? '').trim();
   const lineId = String(req.params.lineId ?? req.body?.lineId ?? '').trim();
   const incomingQty = req.body?.quantity ?? req.body?.incomingQty ?? req.body?.qty;
+  let stockOwnership: 'OWNED' | 'SALE_OR_RETURN';
+  let requestedDueBackDate: Date | null;
+  try {
+    stockOwnership = parseStockOwnership(req.body?.stockOwnership);
+    requestedDueBackDate = parseDueBackDate(req.body?.dueBackDate);
+  } catch (error: any) {
+    return res.status(400).json({ error: error.message });
+  }
   const idempotencyKey =
     typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
       ? req.body.idempotencyKey.trim()
@@ -1010,6 +1318,16 @@ async function receivePurchaseOrder(req: AuthRequest, res: any) {
       if (po.status === 'CANCELLED') {
         return { error: 'Cannot receive against a cancelled purchase order', status: 409 as const };
       }
+
+      const supplierName =
+        typeof req.body?.supplierName === 'string' && req.body.supplierName.trim()
+          ? req.body.supplierName.trim()
+          : po.supplierName;
+      const validated = validateSaleOrReturnFields(
+        stockOwnership,
+        supplierName,
+        requestedDueBackDate,
+      );
 
       if (line.receivedQty + incomingQty > line.orderedQty) {
         return {
@@ -1066,6 +1384,9 @@ async function receivePurchaseOrder(req: AuthRequest, res: any) {
           variantId: variantId ?? null,
           quantity: incomingQty,
           movementType: 'RECEIPT',
+          stockOwnership,
+          supplierName: validated.supplierName,
+          dueBackDate: validated.dueBackDate,
           reason: req.body?.reason ? String(req.body.reason).trim() : `Receipt for PO ${po.poNumber}`,
           actorId: actor.id,
           ...(scopedIdempotencyKey ? { idempotencyKey: scopedIdempotencyKey } : {}),

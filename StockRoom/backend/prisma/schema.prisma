@@ -272,6 +272,9 @@ model Movement {
   variant        ItemVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
   quantity       Int
   movementType   String
+  stockOwnership StockOwnership @default(OWNED)
+  supplierName   String?
+  dueBackDate    DateTime?
   reason         String?
   actorId        String
   actor          StaffUser    @relation(fields: [actorId], references: [id], onDelete: Restrict)
@@ -281,6 +284,12 @@ model Movement {
 
   @@index([companyId, siteId, itemId])
   @@index([companyId, siteId, variantId])
+  @@index([companyId, stockOwnership, supplierName, dueBackDate])
+}
+
+enum StockOwnership {
+  OWNED
+  SALE_OR_RETURN
 }
 
 enum ImportBatchStatus {
@@ -417,6 +426,9 @@ model Transfer {
   variantId    String?
   variant      ItemVariant?   @relation(fields: [variantId], references: [id], onDelete: Restrict)
   quantity     Int
+  stockOwnership StockOwnership @default(OWNED)
+  supplierName   String?
+  dueBackDate    DateTime?
   status       TransferStatus @default(DRAFT)
   notes        String?
   createdById  String
@@ -453,6 +465,9 @@ model StockCount {
   countedQty   Int
   systemQty    Int
   difference   Int
+  stockOwnership StockOwnership @default(OWNED)
+  supplierName   String?
+  dueBackDate    DateTime?
   status       CountStatus  @default(PENDING)
   notes        String?
   countedById  String
