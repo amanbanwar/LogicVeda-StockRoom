@@ -11,7 +11,8 @@ if (!connectionString) throw new Error('DATABASE_URL must be set before running 
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) }) as any;
 const API_BASE = process.env.API_URL || 'http://localhost:4000';
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET is required');
 
 async function runTransferTests() {
   const testCode = 'TEST_TRANSFER_CO';

@@ -6,9 +6,9 @@ services:
     image: postgres:16-alpine
     container_name: stockroom_postgres
     environment:
-      POSTGRES_USER: stockroom
-      POSTGRES_PASSWORD: REDACTED_SECRET
-      POSTGRES_DB: stockroom_db
+      POSTGRES_USER: ${POSTGRES_USER:-stockroom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-stockroom_db}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:

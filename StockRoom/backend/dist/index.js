@@ -17,7 +17,9 @@ const app = (0, express_1.default)();
 exports.app = app;
 const server = http_1.default.createServer(app);
 exports.server = server;
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET)
+    throw new Error('JWT_SECRET is required');
 // Socket.io setup with JWT authentication and company room isolation
 const io = new socket_io_1.Server(server, {
     cors: { origin: '*' },

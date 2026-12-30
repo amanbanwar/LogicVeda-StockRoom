@@ -6,7 +6,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.requireSiteAccess = exports.authenticate = void 0;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const db_1 = require("../db");
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET)
+    throw new Error('JWT_SECRET is required');
 // Authenticates JWT token and verifies the user hasn't been deactivated (Requirement R4)
 const authenticate = async (req, res, next) => {
     const authHeader = req.headers.authorization;

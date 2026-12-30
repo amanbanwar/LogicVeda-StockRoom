@@ -5,7 +5,8 @@ import { authenticate, AuthRequest } from '../middleware/auth';
 import { prisma } from '../db';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET is required');
 const DEFAULT_DUE_BACK_DATE = new Date('2027-02-15T00:00:00Z');
 
 const TRACKED_SITES = ['S1', 'S2', 'S3', 'S4', 'S5', 'OUT', 'GDN'] as const;

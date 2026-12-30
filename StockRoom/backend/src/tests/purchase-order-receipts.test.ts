@@ -13,7 +13,8 @@ if (!connectionString) {
 const adapter = new PrismaPg({ connectionString });
 const prisma = new PrismaClient({ adapter }) as any;
 const API_BASE = process.env.API_URL || 'http://localhost:4000';
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) throw new Error('JWT_SECRET is required');
 
 async function runPurchaseOrderReceiptTests() {
   console.log('Starting Purchase Order partial/over-receipt tests...');

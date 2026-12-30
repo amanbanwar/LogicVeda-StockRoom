@@ -9,7 +9,9 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const auth_1 = require("../middleware/auth");
 const db_1 = require("../db");
 const router = (0, express_1.Router)();
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED_SECRET';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET)
+    throw new Error('JWT_SECRET is required');
 const DEFAULT_DUE_BACK_DATE = new Date('2027-02-15T00:00:00Z');
 const TRACKED_SITES = ['S1', 'S2', 'S3', 'S4', 'S5', 'OUT', 'GDN'];
 function parseStockOwnership(value) {
