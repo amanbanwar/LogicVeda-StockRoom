@@ -17,8 +17,17 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 
-const API_ORIGIN = `${window.location.protocol}//${window.location.hostname}:4000`;
-const API_URL = import.meta.env.VITE_API_URL || `${API_ORIGIN}/api/v1`;
+const PRODUCTION_API_ORIGIN = 'https://logicveda-stockroom-t3hh.onrender.com';
+const API_ORIGIN =
+  import.meta.env.VITE_SOCKET_URL ||
+  (import.meta.env.PROD
+    ? PRODUCTION_API_ORIGIN
+    : `${window.location.protocol}//${window.location.hostname}:4000`);
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD
+    ? `${PRODUCTION_API_ORIGIN}/api/v1`
+    : `${API_ORIGIN}/api/v1`);
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || API_ORIGIN;
 
 interface Variant {

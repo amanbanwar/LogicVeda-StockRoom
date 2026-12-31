@@ -4,7 +4,8 @@
   "scripts": {
     "dev": "prisma generate && tsx watch src/index.ts",
     "build": "prisma generate && tsc",
-    "start": "node dist/index.js",
+    "bootstrap-admin": "node dist/scripts/bootstrapAdmin.js",
+    "start": "npm run bootstrap-admin && node dist/index.js",
     "seed": "tsx prisma/seed.ts",
     "test:receipts": "tsx src/tests/purchase-order-receipts.test.ts",
     "test:transfers": "tsx src/tests/transfers.test.ts",
