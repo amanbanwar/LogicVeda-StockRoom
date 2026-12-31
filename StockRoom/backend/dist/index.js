@@ -55,6 +55,9 @@ app.set('io', io);
 // Global middleware
 app.use((0, cors_1.default)());
 app.use(express_1.default.json());
+app.get('/api/v1/health', (_req, res) => {
+    res.json({ status: 'ok' });
+});
 // Mount feature routers
 app.use('/api/v1/imports', importRoutes_1.default);
 app.use('/api/v1', api_1.default);
