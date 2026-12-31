@@ -18,17 +18,16 @@ import {
 import { io } from 'socket.io-client';
 
 const PRODUCTION_API_ORIGIN = 'https://logicveda-stockroom-t3hh.onrender.com';
-const API_ORIGIN =
-  import.meta.env.VITE_SOCKET_URL ||
-  (import.meta.env.PROD
-    ? PRODUCTION_API_ORIGIN
-    : `${window.location.protocol}//${window.location.hostname}:4000`);
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.PROD
-    ? `${PRODUCTION_API_ORIGIN}/api/v1`
-    : `${API_ORIGIN}/api/v1`);
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || API_ORIGIN;
+const LOCAL_API_ORIGIN = `${window.location.protocol}//${window.location.hostname}:4000`;
+const API_ORIGIN = import.meta.env.PROD
+  ? PRODUCTION_API_ORIGIN
+  : import.meta.env.VITE_SOCKET_URL || LOCAL_API_ORIGIN;
+const API_URL = import.meta.env.PROD
+  ? `${PRODUCTION_API_ORIGIN}/api/v1`
+  : import.meta.env.VITE_API_URL || `${LOCAL_API_ORIGIN}/api/v1`;
+const SOCKET_URL = import.meta.env.PROD
+  ? PRODUCTION_API_ORIGIN
+  : import.meta.env.VITE_SOCKET_URL || API_ORIGIN;
 
 interface Variant {
   id: string;
@@ -424,7 +423,7 @@ function App() {
     } catch (error) {
       setLoginError(
         error instanceof TypeError
-          ? `Cannot reach the StockRoom API at ${API_ORIGIN}. Start the backend server and try again.`
+          ? `Cannot reach the StockRoom API at ${API_URL}. Start the backend server and try again.`
           : error instanceof Error
             ? error.message
             : 'Unable to sign in.',
