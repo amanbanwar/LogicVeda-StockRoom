@@ -53,6 +53,10 @@ app.set('io', io);
 app.use(cors());
 app.use(express.json());
 
+app.get('/api/v1/health', (_req, res) => {
+  res.json({ status: 'ok' });
+});
+
 // Mount feature routers
 app.use('/api/v1/imports', importRoutes);
 app.use('/api/v1', apiRoutes);
