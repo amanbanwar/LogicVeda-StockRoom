@@ -7,6 +7,11 @@ function required(name: string): string {
 }
 
 async function main() {
+  if (process.env.BOOTSTRAP_ADMIN_ENABLED?.trim().toLowerCase() !== 'true') {
+    console.log('Admin bootstrap disabled; starting backend normally');
+    return;
+  }
+
   const email = required('BOOTSTRAP_ADMIN_EMAIL').toLowerCase();
   const passwordHash = required('BOOTSTRAP_ADMIN_PASSWORD_HASH');
   const companyName = process.env.BOOTSTRAP_ADMIN_COMPANY_NAME?.trim() || 'Kashvi Apparel';
